@@ -102,6 +102,9 @@ body {
 .wihub-btn-primary:disabled {
   opacity: 0.42;
   cursor: not-allowed;
+  background-color: unset;
+  border: 2px solid var(--lime);
+  color: var(--lime);
 }
 
 .wihub-btn-ghost {
@@ -336,12 +339,7 @@ body {
 /* ================= FLUENT / ACRYLIC PANEL (MATCHES APP STREAMING PAGE) ================= */
 .wihub-fluent-panel {
   position: relative;
-  background: linear-gradient(
-    180deg,
-    rgba(4, 10, 9, 0.62) 0%,
-    rgba(3, 8, 7, 0.74) 50%,
-    rgba(2, 6, 5, 0.85) 100%
-  );
+  background: #080e10d6;
   backdrop-filter: blur(44px) saturate(255%) brightness(0.84);
   -webkit-backdrop-filter: blur(44px) saturate(255%) brightness(0.84);
   border-left: 1px solid rgba(247, 245, 234, 0.16);
