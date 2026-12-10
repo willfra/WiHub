@@ -32,7 +32,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.wihub.tv.R
 import com.wihub.tv.catalog.CatalogCacheManager
-import com.wihub.tv.catalog.StremioAddonClient
+import com.wihub.tv.catalog.AddonCatalogClient
 import com.wihub.tv.data.AppRepository
 import com.wihub.tv.data.InstalledApp
 import com.wihub.tv.data.WatchProgressDatabase
@@ -53,12 +53,12 @@ import org.json.JSONArray
 class SearchActivity : WiHubBaseActivity() {
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val addonClient = StremioAddonClient()
+    private val addonClient = AddonCatalogClient()
     private lateinit var iptvRepo: IptvRepository
     private lateinit var appRepo: AppRepository
     private lateinit var configStore: WiHubConfigStore
 
-    private lateinit var searchFluentBlurView: ImageView
+    private lateinit var searchAcrylicBlurView: ImageView
     private lateinit var searchContentContainer: View
     private lateinit var searchSidebar: View
     private lateinit var searchBrandWordmark: View
@@ -219,8 +219,8 @@ class SearchActivity : WiHubBaseActivity() {
     }
 
     private fun bindViews() {
-        searchFluentBlurView = findViewById(R.id.searchFluentBlurView)
-        FluentBackdrop.cachedAcrylicBitmap?.let { searchFluentBlurView.setImageBitmap(it) }
+        searchAcrylicBlurView = findViewById(R.id.searchAcrylicBlurView)
+        AcrylicBackdrop.cachedAcrylicBitmap?.let { searchAcrylicBlurView.setImageBitmap(it) }
 
         searchContentContainer = findViewById(R.id.searchContentContainer)
         searchSidebar = findViewById(R.id.searchSidebar)
@@ -653,10 +653,10 @@ class SearchActivity : WiHubBaseActivity() {
                 }.distinctBy { it.id }
             } else {
                 val moviesDef = async {
-                    addonClient.fetchCatalog("movie", "populares_fenix", StremioAddonClient.FENIXFLIX_MANIFEST, limit = 10)
+                    addonClient.fetchCatalog("movie", "populares_fenix", AddonCatalogClient.FENIXFLIX_MANIFEST, limit = 10)
                 }
                 val seriesDef = async {
-                    addonClient.fetchCatalog("series", "populares_fenix", StremioAddonClient.FENIXFLIX_MANIFEST, limit = 10)
+                    addonClient.fetchCatalog("series", "populares_fenix", AddonCatalogClient.FENIXFLIX_MANIFEST, limit = 10)
                 }
                 buildList {
                     val m = moviesDef.await()

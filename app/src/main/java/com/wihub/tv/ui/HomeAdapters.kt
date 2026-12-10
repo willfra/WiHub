@@ -39,7 +39,7 @@ object RoundedOutline {
 }
 
 /**
- * Apple tvOS / Liquid Glass spring focus physics:
+ * Spring focus physics for TV navigation:
  * Interruptible GPU-composited SpringAnimation (scaleX, scaleY, translationZ).
  */
 object FocusAnimator {
@@ -74,7 +74,7 @@ object FocusAnimator {
         spotlightRadiusDp: Float? = null
     ) {
         // Capture real live screen content behind the popover BEFORE showing scrim/popover, blurring off Main
-        FluentBackdrop.captureWindowBlurOffMain(popover.rootView, excludeViews = listOf(popover, scrim)) {
+        AcrylicBackdrop.captureWindowBlurOffMain(popover.rootView, excludeViews = listOf(popover, scrim)) {
             if (popover.isAttachedToWindow && popover.visibility == View.VISIBLE) {
                 popover.invalidate()
             }
@@ -185,7 +185,7 @@ object FocusAnimator {
     ) {
         // Capture real live screen content behind the overlay BEFORE showing it, blurring off Main
         if (!skipBlurCapture) {
-            FluentBackdrop.captureWindowBlurOffMain(overlay.rootView, excludeViews = listOf(overlay)) {
+            AcrylicBackdrop.captureWindowBlurOffMain(overlay.rootView, excludeViews = listOf(overlay)) {
                 if (overlay.isAttachedToWindow && overlay.visibility == View.VISIBLE) {
                     (content ?: overlay).invalidate()
                 }

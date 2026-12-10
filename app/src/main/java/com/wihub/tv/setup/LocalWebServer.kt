@@ -6,7 +6,7 @@ import com.wihub.tv.R
 import com.wihub.tv.data.WeatherRepository
 import com.wihub.tv.data.WiHubConfig
 import com.wihub.tv.data.WiHubConfigStore
-import com.wihub.tv.ui.FluentBackdrop
+import com.wihub.tv.ui.AcrylicBackdrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -113,7 +113,7 @@ class LocalWebServer(
                 }
 
                 method == "GET" && path == "/bg.jpg" -> {
-                    val bmp = FluentBackdrop.cachedAcrylicBitmap
+                    val bmp = AcrylicBackdrop.cachedAcrylicBitmap
                     if (bmp != null) {
                         val hash = (System.identityHashCode(bmp) * 31) + bmp.generationId
                         val jpegBytes = if (hash == cachedBgSourceHash && cachedBgJpegBytes != null) {

@@ -48,7 +48,7 @@ class CatalogActivity : WiHubBaseActivity() {
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    private lateinit var catalogFluentBlurView: ImageView
+    private lateinit var catalogAcrylicBlurView: ImageView
     private lateinit var catalogContentContainer: View
     private lateinit var catalogSidebar: View
     private lateinit var catBrandWordmark: View
@@ -77,7 +77,7 @@ class CatalogActivity : WiHubBaseActivity() {
     private lateinit var catalogShelvesRecycler: RecyclerView
     private lateinit var catalogEmptyText: TextView
 
-    // Full-screen Fluent category picker overlay
+    // Full-screen acrylic category picker overlay
     private lateinit var catalogCategoryOverlay: View
     private lateinit var catalogCategoryBlurBg: ImageView
     private lateinit var catalogCategoryPanel: View
@@ -272,7 +272,7 @@ class CatalogActivity : WiHubBaseActivity() {
         val labelType = if (mediaType == TYPE_SERIES) "Séries" else "Filmes"
         catalogCategoryModalTitle.text = "$labelType · Categorias"
         // Use the exact same ambient streaming page background (NOT a modal blur!)
-        FluentBackdrop.cachedAcrylicBitmap?.let { catalogCategoryBlurBg.setImageBitmap(it) }
+        AcrylicBackdrop.cachedAcrylicBitmap?.let { catalogCategoryBlurBg.setImageBitmap(it) }
         catalogCategoryOverlay.animate().cancel()
         catalogCategoryOverlay.alpha = 0f
         catalogCategoryOverlay.visibility = View.VISIBLE
@@ -376,8 +376,8 @@ class CatalogActivity : WiHubBaseActivity() {
     }
 
     private fun bindViews() {
-        catalogFluentBlurView = findViewById(R.id.catalogFluentBlurView)
-        FluentBackdrop.cachedAcrylicBitmap?.let { catalogFluentBlurView.setImageBitmap(it) }
+        catalogAcrylicBlurView = findViewById(R.id.catalogAcrylicBlurView)
+        AcrylicBackdrop.cachedAcrylicBitmap?.let { catalogAcrylicBlurView.setImageBitmap(it) }
 
         catalogContentContainer = findViewById(R.id.catalogContentContainer)
         catalogSidebar = findViewById(R.id.catalogSidebar)
@@ -417,7 +417,7 @@ class CatalogActivity : WiHubBaseActivity() {
         catalogCategoryPanel = findViewById(R.id.catalogCategoryPanel)
         catalogCategoryModalTitle = findViewById(R.id.catalogCategoryModalTitle)
         catalogCategoryGrid = findViewById(R.id.catalogCategoryGrid)
-        FluentBackdrop.cachedAcrylicBitmap?.let { catalogCategoryBlurBg.setImageBitmap(it) }
+        AcrylicBackdrop.cachedAcrylicBitmap?.let { catalogCategoryBlurBg.setImageBitmap(it) }
 
         FocusAnimator.attach(btnCatalogCategory, 1.04f)
         btnCatalogCategory.setOnClickListener { openCategoryOverlay() }

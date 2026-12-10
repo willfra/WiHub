@@ -51,7 +51,7 @@ import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.catalog.MediaSortMode
 import com.wihub.tv.catalog.ReleaseDateUtils
 import com.wihub.tv.catalog.ResolvedStream
-import com.wihub.tv.catalog.StremioAddonClient
+import com.wihub.tv.catalog.AddonCatalogClient
 import com.wihub.tv.data.AppRepository
 import com.wihub.tv.data.InstalledApp
 import com.wihub.tv.data.SmartDeviceKind
@@ -75,7 +75,7 @@ import com.wihub.tv.ui.CatalogActivity
 import com.wihub.tv.ui.ContinueWatchingAdapter
 import com.wihub.tv.ui.FeatheredHeroImageView
 import com.wihub.tv.ui.FeatheredVideoContainer
-import com.wihub.tv.ui.FluentBackdrop
+import com.wihub.tv.ui.AcrylicBackdrop
 import com.wihub.tv.ui.FocusAnimator
 import com.wihub.tv.ui.HomeScrollView
 import com.wihub.tv.ui.ImageUrlOptimizer
@@ -115,11 +115,11 @@ class MainActivity : WiHubBaseActivity() {
     private lateinit var iptvRepo: IptvRepository
     private lateinit var watchDb: WatchProgressDatabase
     private lateinit var smartDeviceMonitor: SmartDeviceMonitor
-    private val addonClient = StremioAddonClient()
+    private val addonClient = AddonCatalogClient()
 
     private lateinit var wallpaperView: ImageView
-    private lateinit var fluentAcrylicLayer: View
-    private lateinit var fluentBlurWallpaperView: ImageView
+    private lateinit var acrylicBackdropLayer: View
+    private lateinit var acrylicBlurWallpaperView: ImageView
     private lateinit var topBar: View
     private lateinit var brandLogoPersistent: View
     private lateinit var brandLogoText: View
@@ -798,8 +798,8 @@ class MainActivity : WiHubBaseActivity() {
 
     private fun bindViews() {
         wallpaperView = findViewById(R.id.wallpaperView)
-        fluentAcrylicLayer = findViewById(R.id.fluentAcrylicLayer)
-        fluentBlurWallpaperView = findViewById(R.id.fluentBlurWallpaperView)
+        acrylicBackdropLayer = findViewById(R.id.acrylicBackdropLayer)
+        acrylicBlurWallpaperView = findViewById(R.id.acrylicBlurWallpaperView)
         topBar = findViewById(R.id.topBar)
         brandLogoPersistent = findViewById(R.id.brandLogoPersistent)
         brandLogoText = findViewById(R.id.brandLogoText)
@@ -1129,8 +1129,8 @@ class MainActivity : WiHubBaseActivity() {
         if (isHubPageActive == active) return
         isHubPageActive = active
 
-        fluentAcrylicLayer.animate().cancel()
-        fluentAcrylicLayer.animate()
+        acrylicBackdropLayer.animate().cancel()
+        acrylicBackdropLayer.animate()
             .alpha(if (active) 1f else 0f)
             .setDuration(if (active) 340L else 280L)
             .start()
@@ -2216,8 +2216,8 @@ class MainActivity : WiHubBaseActivity() {
                 }
             }.getOrNull() ?: return@withContext null
 
-            val acrylic = FluentBackdrop.cachedAcrylicBitmap?.takeIf { !it.isRecycled && key == loadedWallpaperKey }
-                ?: FluentBackdrop.createAcrylicBitmap(raw)
+            val acrylic = AcrylicBackdrop.cachedAcrylicBitmap?.takeIf { !it.isRecycled && key == loadedWallpaperKey }
+                ?: AcrylicBackdrop.createAcrylicBitmap(raw)
             Triple(key, raw, acrylic)
         }
 
@@ -2245,13 +2245,13 @@ class MainActivity : WiHubBaseActivity() {
                     wallpaperView.post { refreshLivePopoverBlur() }
                 }
             }
-            fluentBlurWallpaperView.setImageBitmap(acrylicBmp)
+            acrylicBlurWallpaperView.setImageBitmap(acrylicBmp)
             loadedWallpaperKey = key
         }
     }
 
     private fun refreshLivePopoverBlur() {
-        FluentBackdrop.captureWindowBlurOffMain(
+        AcrylicBackdrop.captureWindowBlurOffMain(
             rootView = window.decorView,
             excludeViews = listOf(popoverScrim, settingsPopover, inputsPopover, appActionsPopover, reorderHintBanner)
         ) {
@@ -2463,8 +2463,8 @@ class MainActivity : WiHubBaseActivity() {
         splashActive = false
         splashAnimJob?.cancel()
 
-        // Cross-dissolve through our blurred Fluent acrylic bitmap + gentle expand-fade
-        FluentBackdrop.cachedAcrylicBitmap?.let { bmp ->
+        // Cross-dissolve through our blurred fundo acrílico bitmap + gentle expand-fade
+        AcrylicBackdrop.cachedAcrylicBitmap?.let { bmp ->
             splashExitBlurLayer.setImageBitmap(bmp)
             splashExitBlurLayer.alpha = 0f
             splashExitBlurLayer.animate()

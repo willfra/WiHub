@@ -2,7 +2,7 @@ package com.wihub.tv
 
 import androidx.media3.common.MimeTypes
 import com.wihub.tv.catalog.ResolvedStream
-import com.wihub.tv.catalog.StremioAddonClient
+import com.wihub.tv.catalog.AddonCatalogClient
 import com.wihub.tv.data.AddonConfig
 import com.wihub.tv.iptv.ChannelDeduplicator
 import com.wihub.tv.iptv.LiveChannel
@@ -41,15 +41,15 @@ class PlaybackRegressionTests {
 
     @Test
     fun networkClientsIsolateDispatchersDisableStreamCacheAndShareCookies() {
-        assertNull(NetworkModule.stremioStreamClient.cache)
-        assertEquals(20_000, NetworkModule.stremioStreamClient.readTimeoutMillis)
-        assertEquals(10_000, NetworkModule.stremioStreamClient.connectTimeoutMillis)
-        assertNotSame(NetworkModule.stremioClient.dispatcher, NetworkModule.stremioStreamClient.dispatcher)
+        assertNull(NetworkModule.streamClient.cache)
+        assertEquals(20_000, NetworkModule.streamClient.readTimeoutMillis)
+        assertEquals(10_000, NetworkModule.streamClient.connectTimeoutMillis)
+        assertNotSame(NetworkModule.catalogClient.dispatcher, NetworkModule.streamClient.dispatcher)
 
         assertNull(NetworkModule.playbackClient.cache)
         assertEquals(22_000, NetworkModule.playbackClient.readTimeoutMillis)
         assertEquals(14_000, NetworkModule.playbackClient.connectTimeoutMillis)
-        assertNotSame(NetworkModule.stremioClient.dispatcher, NetworkModule.playbackClient.dispatcher)
+        assertNotSame(NetworkModule.catalogClient.dispatcher, NetworkModule.playbackClient.dispatcher)
         assertTrue(NetworkModule.playbackClient.cookieJar !== CookieJar.NO_COOKIES)
         assertEquals(NetworkModule.playbackClient.cookieJar, NetworkModule.probeClient.cookieJar)
         assertEquals(6_000, NetworkModule.probeClient.readTimeoutMillis)
@@ -123,7 +123,7 @@ class PlaybackRegressionTests {
                 }
             }
             val result = runBlocking {
-                NetworkModule.stremioStreamClient.awaitString(
+                NetworkModule.streamClient.awaitString(
                     Request.Builder().url("http://127.0.0.1:$port/stream/movie/tt1.json").build()
                 )
             }
@@ -133,7 +133,7 @@ class PlaybackRegressionTests {
     }
 
     @Test
-    fun stremioClientForcesNetworkOnStreamsAndFallsBackForNonTtIds() {
+    fun catalogClientForcesNetworkOnStreamsAndFallsBackForNonTtIds() {
         val hitCount = AtomicInteger(0)
         ServerSocket(0, 10, InetAddress.getByName("127.0.0.1")).use { server ->
             val port = server.localPort
@@ -169,7 +169,7 @@ class PlaybackRegressionTests {
                 }
             }
 
-            val client = StremioAddonClient()
+            val client = AddonCatalogClient()
             val ttAddon = AddonConfig("LocalTT", "http://127.0.0.1:$port/tt/manifest.json", enabled = true)
             val s1 = runBlocking { client.fetchStreamsFromAddons(listOf(ttAddon), "movie", "tt1234567") }
             val s2 = runBlocking { client.fetchStreamsFromAddons(listOf(ttAddon), "movie", "tt1234567") }
@@ -193,12 +193,12 @@ class PlaybackRegressionTests {
     }
 
     @Test
-    fun stremioBaseUrlEndpointUrlAndProxyHeadersPreserveQueryAndHeaders() {
+    fun addonBaseUrlEndpointUrlAndProxyHeadersPreserveQueryAndHeaders() {
         val manifestWithQuery = "https://addon.example.com/custom/manifest.json?key=abc123"
-        assertEquals("https://addon.example.com/custom", StremioAddonClient.baseUrl(manifestWithQuery))
+        assertEquals("https://addon.example.com/custom", AddonCatalogClient.baseUrl(manifestWithQuery))
         assertEquals(
             "https://addon.example.com/custom/stream/movie/tt0133093.json?key=abc123",
-            StremioAddonClient.endpointUrl(manifestWithQuery, "stream/movie/tt0133093.json")
+            AddonCatalogClient.endpointUrl(manifestWithQuery, "stream/movie/tt0133093.json")
         )
 
         val json = """
@@ -220,7 +220,7 @@ class PlaybackRegressionTests {
               ]
             }
         """.trimIndent()
-        val parsed = StremioAddonClient.parseStreamsJson(json, "FenixFlix")
+        val parsed = AddonCatalogClient.parseStreamsJson(json, "FenixFlix")
         assertEquals(1, parsed.size)
         assertEquals("https://embed.example.com/", parsed[0].httpHeaders["Referer"])
         assertEquals("CustomPlayer/2.0", parsed[0].httpHeaders["User-Agent"])

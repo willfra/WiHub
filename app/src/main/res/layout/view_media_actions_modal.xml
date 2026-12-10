@@ -12,7 +12,7 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
-    <com.wihub.tv.ui.FluentPopoverView
+    <com.wihub.tv.ui.AcrylicPopoverView
         android:id="@+id/mediaActionsPopover"
         android:layout_width="310dp"
         android:layout_height="wrap_content"
@@ -53,5 +53,5 @@
             android:id="@+id/optMediaAction3"
             style="@style/WiHubModalOption"
             android:text="Mais informações" />
-    </com.wihub.tv.ui.FluentPopoverView>
+    </com.wihub.tv.ui.AcrylicPopoverView>
 </FrameLayout>

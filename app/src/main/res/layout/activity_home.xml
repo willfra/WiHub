@@ -21,15 +21,15 @@
         android:layout_height="match_parent"
         android:background="@drawable/bg_scrim" />
 
-    <!-- Camada Windows Fluent Acrylic hiper-saturada e escura (revelada na Pagina 2) -->
+    <!-- Camada fundo acrílico translúcido hiper-saturada e escura (revelada na Pagina 2) -->
     <FrameLayout
-        android:id="@+id/fluentAcrylicLayer"
+        android:id="@+id/acrylicBackdropLayer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:alpha="0">
 
         <ImageView
-            android:id="@+id/fluentBlurWallpaperView"
+            android:id="@+id/acrylicBlurWallpaperView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:scaleType="centerCrop"
@@ -38,7 +38,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@drawable/fluent_acrylic_scrim" />
+            android:background="@drawable/acrylic_scrim" />
     </FrameLayout>
 
     <!-- Conteudo rolavel de 2 paginas em tela cheia -->
@@ -315,7 +315,7 @@
                             android:clipChildren="false"
                             android:clipToPadding="false">
 
-                            <!-- Card TV ao vivo (vidro branco estilo Apple) -->
+                            <!-- Card TV ao vivo (vidro translucido) -->
                             <LinearLayout
                                 android:id="@+id/btnQuickLiveTv"
                                 android:layout_width="132dp"
@@ -448,7 +448,7 @@
             </LinearLayout>
 
             <!-- ========================================================= -->
-            <!-- PAGINA 2: STREAMING ESTILO NETFLIX (empurrado pela sidebar) -->
+            <!-- PAGINA 2: HUB DE STREAMING (empurrado pela sidebar) -->
             <!-- ========================================================= -->
             <LinearLayout
                 android:id="@+id/hubPageContainer"
@@ -459,7 +459,7 @@
                 android:clipChildren="false"
                 android:clipToPadding="false">
 
-                <!-- 1. HERO CINEMATOGRAFICO ESTILO NETFLIX: lado esquerdo bem escuro/sumido, lado direito limpo sem sombra no topo -->
+                <!-- 1. HERO CINEMATOGRAFICO: lado esquerdo bem escuro/sumido, lado direito limpo sem sombra no topo -->
                 <FrameLayout
                     android:id="@+id/heroBannerSection"
                     android:layout_width="match_parent"
@@ -483,7 +483,7 @@
                         android:scaleType="centerCrop"
                         android:importantForAccessibility="no" />
 
-                    <!-- Informacoes e botoes estilo Apple/Netflix a esquerda -->
+                    <!-- Informacoes e botoes padronizados WiHub a esquerda -->
                     <LinearLayout
                         android:layout_width="590dp"
                         android:layout_height="wrap_content"
@@ -916,7 +916,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Botao Ajustes estilo Apple translucido com icone macio arredondado -->
+        <!-- Botao Ajustes translucido com icone macio arredondado -->
         <ImageButton
             android:id="@+id/btnTopSettings"
             android:layout_width="38dp"
@@ -1198,7 +1198,7 @@
         android:visibility="gone" />
 
     <!-- BANNER DISCRETO DE MODO REORDENAR APPS -->
-    <com.wihub.tv.ui.FluentPopoverView
+    <com.wihub.tv.ui.AcrylicPopoverView
         android:id="@+id/reorderHintBanner"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -1221,10 +1221,10 @@
             android:text="◀  ▶  Mover aplicativo   ·   OK para fixar   ·   Voltar para cancelar"
             android:textColor="@color/brand_ivory"
             android:textSize="13sp" />
-    </com.wihub.tv.ui.FluentPopoverView>
+    </com.wihub.tv.ui.AcrylicPopoverView>
 
     <!-- PAINEL FLUTUANTE GLOBAL: ACOES DO APP (segurar OK em Seus apps — opcoes sem fundo de card) -->
-    <com.wihub.tv.ui.FluentPopoverView
+    <com.wihub.tv.ui.AcrylicPopoverView
         android:id="@+id/appActionsPopover"
         android:layout_width="270dp"
         android:layout_height="wrap_content"
@@ -1263,10 +1263,10 @@
             android:drawableStart="@drawable/ic_app_uninstall"
             android:text="Desinstalar"
             android:textColor="#FFFF9A9A" />
-    </com.wihub.tv.ui.FluentPopoverView>
+    </com.wihub.tv.ui.AcrylicPopoverView>
 
-    <!-- PAINEL FLUTUANTE: ENTRADAS HDMI / TV (Global Fluent Glass com Blur Real) -->
-    <com.wihub.tv.ui.FluentPopoverView
+    <!-- PAINEL FLUTUANTE: ENTRADAS HDMI / TV (Painel acrílico translúcido com Blur Real) -->
+    <com.wihub.tv.ui.AcrylicPopoverView
         android:id="@+id/inputsPopover"
         android:layout_width="320dp"
         android:layout_height="wrap_content"
@@ -1293,10 +1293,10 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:overScrollMode="never" />
-    </com.wihub.tv.ui.FluentPopoverView>
+    </com.wihub.tv.ui.AcrylicPopoverView>
 
     <!-- PAINEL FLUTUANTE: AJUSTES (sem titulo, opcoes limpas estilo sidebar, vidro acrilico real) -->
-    <com.wihub.tv.ui.FluentPopoverView
+    <com.wihub.tv.ui.AcrylicPopoverView
         android:id="@+id/settingsPopover"
         android:layout_width="340dp"
         android:layout_height="wrap_content"
@@ -1421,7 +1421,7 @@
             android:text="WiHub  •  v1.14.0"
             android:textColor="#80F7F5EA"
             android:textSize="11.5sp" />
-    </com.wihub.tv.ui.FluentPopoverView>
+    </com.wihub.tv.ui.AcrylicPopoverView>
 
     <!-- TELA DE CARREGAMENTO / SPLASH ANIMADA (verde petroleo oficial #0C2B28 + logo HD centralizada) -->
     <FrameLayout

@@ -6,9 +6,9 @@
     android:layout_height="match_parent"
     android:background="@color/bg_deep">
 
-    <!-- Mesmo fundo Fluent Acrylic da pagina de stream -->
+    <!-- Mesmo fundo fundo acrílico da pagina de stream -->
     <ImageView
-        android:id="@+id/userFluentBlurView"
+        android:id="@+id/userAcrylicBlurView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:importantForAccessibility="no"
@@ -17,7 +17,7 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@drawable/fluent_acrylic_scrim" />
+        android:background="@drawable/acrylic_scrim" />
 
     <!-- Conteudo principal (empurrado suavemente quando a sidebar expande) -->
     <ScrollView

@@ -6,9 +6,9 @@
     android:layout_height="match_parent"
     android:background="@color/bg_deep">
 
-    <!-- Mesmo fundo Fluent Acrylic hiper-saturado da Pagina 2 de stream -->
+    <!-- Mesmo fundo fundo acrílico hiper-saturado da Pagina 2 de stream -->
     <ImageView
-        android:id="@+id/liveFluentBlurView"
+        android:id="@+id/liveAcrylicBlurView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="centerCrop"
@@ -17,7 +17,7 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@drawable/fluent_acrylic_scrim" />
+        android:background="@drawable/acrylic_scrim" />
 
     <!-- Conteudo principal (empurrado suavemente para a direita quando a sidebar expande) -->
     <LinearLayout
@@ -32,7 +32,7 @@
         android:clipChildren="false"
         android:clipToPadding="false">
 
-        <!-- Header limpo: titulo + status discreto + botoes Apple translucidos -->
+        <!-- Header limpo: titulo + status discreto + botoes translucidos -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

@@ -10,7 +10,7 @@ import android.widget.ScrollView
 
 /**
  * Custom ScrollView for TV D-pad navigation that completely delegates focus scrolling
- * to smooth, interruptible Apple/Fluent-style scroll animations instead of framework jumps.
+ * to smooth, interruptible smooth acrylic-style scroll animations instead of framework jumps.
  */
 class HomeScrollView @JvmOverloads constructor(
     context: Context,

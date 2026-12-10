@@ -5,9 +5,9 @@
     android:layout_height="match_parent"
     android:background="@color/bg_deep">
 
-    <!-- Mesma transparencia Fluent Acrylic hiper-saturada da Pagina 2 de stream! -->
+    <!-- Mesma transparencia fundo acrílico hiper-saturada da Pagina 2 de stream! -->
     <ImageView
-        android:id="@+id/detailFluentBlurView"
+        android:id="@+id/detailAcrylicBlurView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="centerCrop"
@@ -16,7 +16,7 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@drawable/fluent_acrylic_scrim" />
+        android:background="@drawable/acrylic_scrim" />
 
     <!-- Conteudo principal (empurrado suavemente para a direita quando a sidebar expande) -->
     <FrameLayout
@@ -125,7 +125,7 @@
                         android:textColor="#96F7F5EA"
                         android:textSize="12sp" />
 
-                    <!-- Botoes padronizados estilo Apple/Netflix (raio 8dp) -->
+                    <!-- Botoes padronizados padronizados WiHub (raio 8dp) -->
                     <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -522,8 +522,8 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
-    <!-- MODAL CENTRALIZADO: ALTERAR FONTE (Global Fluent Glass com Blur) -->
-    <com.wihub.tv.ui.FluentPopoverView
+    <!-- MODAL CENTRALIZADO: ALTERAR FONTE (Painel acrílico translúcido com Blur) -->
+    <com.wihub.tv.ui.AcrylicPopoverView
         android:id="@+id/sourcesModal"
         android:layout_width="560dp"
         android:layout_height="wrap_content"
@@ -556,5 +556,5 @@
             android:layout_width="match_parent"
             android:layout_height="290dp"
             android:overScrollMode="never" />
-    </com.wihub.tv.ui.FluentPopoverView>
+    </com.wihub.tv.ui.AcrylicPopoverView>
 </FrameLayout>

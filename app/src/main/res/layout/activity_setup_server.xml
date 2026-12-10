@@ -4,9 +4,9 @@
     android:layout_height="match_parent"
     android:background="@color/bg_deep">
 
-    <!-- Mesmo fundo Fluent Acrylic das demais telas do WiHub -->
+    <!-- Mesmo fundo fundo acrílico das demais telas do WiHub -->
     <ImageView
-        android:id="@+id/setupFluentBlurView"
+        android:id="@+id/setupAcrylicBlurView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="centerCrop"
@@ -15,7 +15,7 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@drawable/fluent_acrylic_scrim" />
+        android:background="@drawable/acrylic_scrim" />
 
     <!-- Logo oficial WiHub no topo esquerdo -->
     <LinearLayout
@@ -43,7 +43,7 @@
             android:importantForAccessibility="no" />
     </LinearLayout>
 
-    <!-- Conteudo principal SEM card e SEM fundo: flutuando direto sobre o Fluent Acrylic -->
+    <!-- Conteudo principal SEM card e SEM fundo: flutuando direto sobre o fundo acrílico -->
     <LinearLayout
         android:id="@+id/qrMainContent"
         android:layout_width="900dp"

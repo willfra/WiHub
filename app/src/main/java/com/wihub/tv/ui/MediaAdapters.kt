@@ -186,7 +186,7 @@ class MediaCatalogAdapter(
 }
 
 /**
- * Sharp (0dp radius), tight-spaced 2:3 vertical Netflix-style poster adapter
+ * Sharp (0dp radius), tight-spaced 2:3 vertical vertical poster adapter
  * with Lima #DDF477 neon selection border + soft GPU glow.
  */
 class PosterCatalogAdapter(

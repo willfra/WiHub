@@ -34,7 +34,7 @@ class UserAreaActivity : WiHubBaseActivity() {
     private lateinit var mediaActions: MediaActionsOverlay
     private lateinit var inlineTrailers: InlineTrailerController
 
-    private lateinit var userFluentBlurView: ImageView
+    private lateinit var userAcrylicBlurView: ImageView
     private lateinit var userAreaScroll: ScrollView
     private lateinit var userContentContainer: View
     private lateinit var userSidebar: View
@@ -189,8 +189,8 @@ class UserAreaActivity : WiHubBaseActivity() {
     }
 
     private fun bindViews() {
-        userFluentBlurView = findViewById(R.id.userFluentBlurView)
-        FluentBackdrop.cachedAcrylicBitmap?.let { userFluentBlurView.setImageBitmap(it) }
+        userAcrylicBlurView = findViewById(R.id.userAcrylicBlurView)
+        AcrylicBackdrop.cachedAcrylicBitmap?.let { userAcrylicBlurView.setImageBitmap(it) }
 
         userAreaScroll = findViewById(R.id.userAreaScroll)
         userContentContainer = findViewById(R.id.userContentContainer)

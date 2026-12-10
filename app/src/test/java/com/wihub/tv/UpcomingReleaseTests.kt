@@ -5,7 +5,7 @@ import com.wihub.tv.catalog.CatalogCacheManager
 import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.catalog.ReleaseDateUtils
 import com.wihub.tv.catalog.ResolvedStream
-import com.wihub.tv.catalog.StremioAddonClient
+import com.wihub.tv.catalog.AddonCatalogClient
 import com.wihub.tv.catalog.TheatricalStatus
 import com.wihub.tv.catalog.UpcomingCatalogClient
 import com.wihub.tv.data.LibraryEntry
@@ -121,7 +121,7 @@ class UpcomingReleaseTests {
               ]
             }
         """.trimIndent()
-        val parsedCat = StremioAddonClient.parseCatalogJson(catalogJson, "movie")
+        val parsedCat = AddonCatalogClient.parseCatalogJson(catalogJson, "movie")
         assertEquals(1, parsedCat.size)
         assertEquals("2026-12-18T00:00:00.000Z", parsedCat[0].releasedAt)
 
@@ -140,7 +140,7 @@ class UpcomingReleaseTests {
               }
             }
         """.trimIndent()
-        val details = StremioAddonClient.parseMetaJson(metaJson, "series")!!
+        val details = AddonCatalogClient.parseMetaJson(metaJson, "series")!!
         val now = msOf(2026, 12, 9)
         assertEquals("2026-10-01T00:00:00.000Z", details.summary.releasedAt)
         assertFalse(details.episodes[0].isUpcoming(now))

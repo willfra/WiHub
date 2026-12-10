@@ -16,7 +16,7 @@
         android:alpha="0"
         android:visibility="gone" />
 
-    <!-- Poster vertical 2:3 reto (0dp arredondamento, estilo Netflix) sobre o host oculto ate o 1o frame pronto -->
+    <!-- Poster vertical 2:3 reto (0dp arredondamento) sobre o host oculto ate o 1o frame pronto -->
     <ImageView
         android:id="@+id/posterImage"
         android:layout_width="match_parent"

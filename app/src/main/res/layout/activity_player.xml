@@ -152,7 +152,7 @@
         android:visibility="gone" />
 
     <!-- =============================================================== -->
-    <!-- OSD ESTILO YOUTUBE / NETFLIX (sem fundo verde, sem emojis!)     -->
+    <!-- OSD DO PLAYER WIHUB          (sem fundo verde, sem emojis!)     -->
     <!-- =============================================================== -->
     <FrameLayout
         android:id="@+id/osdOverlay"
@@ -248,7 +248,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Base estilo YouTube / Netflix: timeline interativa Lima + controles limpos -->
+        <!-- Base do player: timeline interativa Lima + controles limpos -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -509,7 +509,7 @@
         android:clickable="true"
         android:visibility="gone">
 
-        <com.wihub.tv.ui.FluentPopoverView
+        <com.wihub.tv.ui.AcrylicPopoverView
             android:id="@+id/audioSubsModalCard"
             android:layout_width="760dp"
             android:layout_height="wrap_content"
@@ -612,7 +612,7 @@
                         android:padding="2dp" />
                 </LinearLayout>
             </LinearLayout>
-        </com.wihub.tv.ui.FluentPopoverView>
+        </com.wihub.tv.ui.AcrylicPopoverView>
     </FrameLayout>
 
     <!-- =============================================================== -->
@@ -626,7 +626,7 @@
         android:clickable="true"
         android:visibility="gone">
 
-        <com.wihub.tv.ui.FluentPopoverView
+        <com.wihub.tv.ui.AcrylicPopoverView
             android:id="@+id/camAlertCard"
             android:layout_width="500dp"
             android:layout_height="wrap_content"
@@ -697,7 +697,7 @@
                     android:text="Voltar"
                     android:textSize="13sp" />
             </LinearLayout>
-        </com.wihub.tv.ui.FluentPopoverView>
+        </com.wihub.tv.ui.AcrylicPopoverView>
     </FrameLayout>
 
     <!-- =============================================================== -->
@@ -907,7 +907,7 @@
         android:clickable="true"
         android:visibility="gone">
 
-        <com.wihub.tv.ui.FluentPopoverView
+        <com.wihub.tv.ui.AcrylicPopoverView
             android:id="@+id/errorModalCard"
             android:layout_width="500dp"
             android:layout_height="wrap_content"
@@ -989,6 +989,6 @@
                     android:text="Voltar"
                     android:textSize="13sp" />
             </LinearLayout>
-        </com.wihub.tv.ui.FluentPopoverView>
+        </com.wihub.tv.ui.AcrylicPopoverView>
     </FrameLayout>
 </FrameLayout>

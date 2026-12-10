@@ -9,7 +9,7 @@ import com.wihub.tv.data.WallpaperCatalog
 import com.wihub.tv.data.WeatherCodeMapper
 import com.wihub.tv.data.WeatherIconType
 import com.wihub.tv.data.WiHubConfig
-import com.wihub.tv.ui.FluentBackdrop
+import com.wihub.tv.ui.AcrylicBackdrop
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -69,13 +69,13 @@ class WiHubCoreTests {
     }
 
     @Test
-    fun fluentBoxBlurSmoothsHighContrastStepPreservingOpaqueAlpha() {
+    fun acrylicBoxBlurSmoothsHighContrastStepPreservingOpaqueAlpha() {
         val w = 16
         val h = 16
         val src = IntArray(w * h) { idx ->
             if ((idx % w) < w / 2) 0xFF0000FF.toInt() else 0xFFFF0000.toInt()
         }
-        val blurred = FluentBackdrop.boxBlur3Pass(src, w, h, radius = 3)
+        val blurred = AcrylicBackdrop.boxBlur3Pass(src, w, h, radius = 3)
         assertEquals(src.size, blurred.size)
         val midPixel = blurred[(h / 2) * w + (w / 2)]
         val alpha = (midPixel ushr 24) and 0xFF

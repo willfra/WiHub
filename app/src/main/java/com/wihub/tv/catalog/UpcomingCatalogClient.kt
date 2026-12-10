@@ -85,7 +85,7 @@ object UpcomingCatalogClient {
             .build()
 
         val body = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
-            NetworkModule.stremioClient.awaitString(req, logTag = "WiHubUpcoming")
+            NetworkModule.catalogClient.awaitString(req, logTag = "WiHubUpcoming")
         } ?: return@withContext emptyList()
 
         parseComingSoonJson(body, type = type, limit = limit, nowMs = nowMs, zone = zone)
@@ -156,7 +156,7 @@ object UpcomingCatalogClient {
                         ?.trim()
                         .orEmpty()
                     if (text.isNotEmpty()) {
-                        genres.add(StremioAddonClient.translateGenrePt(text))
+                        genres.add(AddonCatalogClient.translateGenrePt(text))
                     }
                 }
             }
@@ -183,7 +183,7 @@ object UpcomingCatalogClient {
                 description = plot,
                 genres = genres,
                 logoUrl = "",
-                sourceManifestUrl = StremioAddonClient.CINEMETA_MANIFEST,
+                sourceManifestUrl = AddonCatalogClient.CINEMETA_MANIFEST,
                 releasedAt = releasedAt
             )
             candidates.add(

@@ -34,7 +34,7 @@ import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.catalog.ReleaseDateUtils
 import com.wihub.tv.catalog.ResolvedStream
 import com.wihub.tv.catalog.ResolvedTrailer
-import com.wihub.tv.catalog.StremioAddonClient
+import com.wihub.tv.catalog.AddonCatalogClient
 import com.wihub.tv.catalog.TheatricalStatus
 import com.wihub.tv.catalog.TrailerRepository
 import com.wihub.tv.data.WatchProgressDatabase
@@ -53,7 +53,7 @@ import kotlinx.coroutines.withContext
 class MediaDetailActivity : WiHubBaseActivity() {
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val addonClient = StremioAddonClient()
+    private val addonClient = AddonCatalogClient()
     private lateinit var configStore: WiHubConfigStore
 
     private lateinit var detailContentContainer: View
@@ -74,7 +74,7 @@ class MediaDetailActivity : WiHubBaseActivity() {
     private lateinit var btnDetailFavorite: ImageButton
     private lateinit var btnDetailWatchLater: ImageButton
 
-    private lateinit var detailFluentBlurView: ImageView
+    private lateinit var detailAcrylicBlurView: ImageView
     private lateinit var detailBackdrop: FeatheredHeroImageView
     private lateinit var detailLogo: ImageView
     private lateinit var detailTitle: TextView
@@ -259,8 +259,8 @@ class MediaDetailActivity : WiHubBaseActivity() {
         detailSideLabelMovies.setTextColor(if (!isSeries) lime else ivory)
         detailSideLabelSeries.setTextColor(if (isSeries) lime else ivory)
 
-        detailFluentBlurView = findViewById(R.id.detailFluentBlurView)
-        FluentBackdrop.cachedAcrylicBitmap?.let { detailFluentBlurView.setImageBitmap(it) }
+        detailAcrylicBlurView = findViewById(R.id.detailAcrylicBlurView)
+        AcrylicBackdrop.cachedAcrylicBitmap?.let { detailAcrylicBlurView.setImageBitmap(it) }
 
         detailBackdrop = findViewById(R.id.detailBackdrop)
         // Full-height backdrop for movies; switches to bottom-faded if series has episodes
@@ -634,7 +634,7 @@ class MediaDetailActivity : WiHubBaseActivity() {
             val preferredManifest = if (!item.id.startsWith("tt", ignoreCase = true) && item.sourceManifestUrl.isNotBlank()) {
                 item.sourceManifestUrl
             } else {
-                StremioAddonClient.FENIXFLIX_MANIFEST
+                AddonCatalogClient.FENIXFLIX_MANIFEST
             }
             val details = addonClient.fetchMeta(item.type, item.id, preferredManifest)
             if (details != null) {
@@ -758,7 +758,7 @@ class MediaDetailActivity : WiHubBaseActivity() {
         activeResolvingMediaId = mediaId
         streamsResolvedOnce = false
         val addons = withContext(Dispatchers.IO) { configStore.load().addons }
-        val streamAddons = addons.filter { it.enabled && !StremioAddonClient.isPureCatalogAddon(it.manifestUrl) }
+        val streamAddons = addons.filter { it.enabled && !AddonCatalogClient.isPureCatalogAddon(it.manifestUrl) }
         if (streamAddons.isEmpty()) {
             resolvedStreams = emptyList()
             resolvedStreamsMediaId = mediaId

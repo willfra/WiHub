@@ -12,7 +12,7 @@ import android.view.View
 /**
  * Full-screen dim scrim for popovers/modals that leaves the triggering anchor view
  * (button, app card, poster, or continue-watching card) completely UN-DIMMED
- * via an EVEN_ODD rounded-rect cutout, just like tvOS / iOS context menus.
+ * via an EVEN_ODD rounded-rect cutout, highlighting the anchor cleanly.
  */
 class SpotlightScrimView @JvmOverloads constructor(
     context: Context,

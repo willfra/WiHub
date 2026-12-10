@@ -81,7 +81,7 @@ object TrailerRepository {
         get() = NetworkModule.trailerClient
 
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val addonClient by lazy { StremioAddonClient() }
+    private val addonClient by lazy { AddonCatalogClient() }
     private val inFlightResolutions = ConcurrentHashMap<String, Deferred<ResolvedTrailer?>>()
 
     private data class CacheEntry(
@@ -213,7 +213,7 @@ object TrailerRepository {
             addonClient.searchCatalog(
                 type = if (item.type == "series") "series" else "movie",
                 query = cleanName,
-                manifestUrl = StremioAddonClient.CINEMETA_MANIFEST,
+                manifestUrl = AddonCatalogClient.CINEMETA_MANIFEST,
                 limit = 5
             )
         } catch (ce: CancellationException) {

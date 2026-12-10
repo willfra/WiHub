@@ -4,7 +4,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $Image = if ($env:IMAGE) { $env:IMAGE } else { 'ghcr.io/cirruslabs/android-sdk:34' }
-$Volume = if ($env:GRADLE_VOLUME) { $env:GRADLE_VOLUME } else { 'cleanyourtv-gradle' }
+$Volume = if ($env:GRADLE_VOLUME) { $env:GRADLE_VOLUME } else { 'wihub-gradle' }
 $KeyDir = if ($env:KEY_DIR) { $env:KEY_DIR } else { '/gradle/.android' }
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {

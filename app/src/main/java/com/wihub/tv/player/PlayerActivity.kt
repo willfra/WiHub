@@ -52,7 +52,7 @@ import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.catalog.ResolvedStream
 import com.wihub.tv.catalog.ResolvedTrailer
 import com.wihub.tv.catalog.StreamAudioProfile
-import com.wihub.tv.catalog.StremioAddonClient
+import com.wihub.tv.catalog.AddonCatalogClient
 import com.wihub.tv.catalog.TrailerRepository
 import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WatchProgressItem
@@ -61,7 +61,7 @@ import com.wihub.tv.iptv.IptvRepository
 import com.wihub.tv.iptv.LiveChannelWithNow
 import com.wihub.tv.network.NetworkModule
 import com.wihub.tv.network.NetworkModule.awaitCall
-import com.wihub.tv.ui.FluentBackdrop
+import com.wihub.tv.ui.AcrylicBackdrop
 import com.wihub.tv.ui.FocusAnimator
 import com.wihub.tv.ui.ImageUrlOptimizer
 import com.wihub.tv.ui.LiveGuideActivity
@@ -107,7 +107,7 @@ class PlayerActivity : WiHubBaseActivity() {
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val addonClient = StremioAddonClient()
+    private val addonClient = AddonCatalogClient()
     private var streamResolveJob: Job? = null
     private var currentSourceRetryCount: Int = 0
     private var currentSourceSeekRetried: Boolean = false
@@ -1244,7 +1244,7 @@ class PlayerActivity : WiHubBaseActivity() {
                     val meta = addonClient.fetchMeta(
                         req.mediaType,
                         baseId,
-                        effectiveSourceManifest.ifBlank { StremioAddonClient.FENIXFLIX_MANIFEST }
+                        effectiveSourceManifest.ifBlank { AddonCatalogClient.FENIXFLIX_MANIFEST }
                     )
                     if (meta != null) {
                         val foundLogo = meta.summary.logoUrl
@@ -1601,7 +1601,7 @@ class PlayerActivity : WiHubBaseActivity() {
         val card = findViewById<View>(cardId)
         val excluded = listOf(errorOverlay, camAlertOverlay, audioSubsModalOverlay)
         if (!hasRevealedVideo) {
-            FluentBackdrop.captureWindowBlurOffMain(window.decorView, excludeViews = excluded) {
+            AcrylicBackdrop.captureWindowBlurOffMain(window.decorView, excludeViews = excluded) {
                 if (!isFinishing && !isDestroyed) {
                     overlay.visibility = View.VISIBLE
                     card.invalidate()
@@ -1609,7 +1609,7 @@ class PlayerActivity : WiHubBaseActivity() {
                 }
             }
         } else {
-            FluentBackdrop.captureWindowBlurAsync(window) {
+            AcrylicBackdrop.captureWindowBlurAsync(window) {
                 if (!isFinishing && !isDestroyed) {
                     overlay.visibility = View.VISIBLE
                     card.invalidate()
@@ -1747,7 +1747,7 @@ class PlayerActivity : WiHubBaseActivity() {
         val modalCard = findViewById<View>(R.id.audioSubsModalCard)
         if (hasRevealedVideo) {
             // Capture real live SurfaceView video frame via PixelCopy before revealing modal
-            FluentBackdrop.captureWindowBlurAsync(window) {
+            AcrylicBackdrop.captureWindowBlurAsync(window) {
                 if (!isFinishing && !isDestroyed) {
                     FocusAnimator.showOverlayElastic(
                         overlay = audioSubsModalOverlay,
@@ -2148,7 +2148,7 @@ class PlayerActivity : WiHubBaseActivity() {
                 subtitle = req.subtitle,
                 backdropUrl = req.backdropUrl,
                 streamUrl = activeUrl,
-                stremioDeepLink = "",
+                externalDeepLink = "",
                 positionMs = pos,
                 durationMs = dur,
                 updatedAt = System.currentTimeMillis(),
@@ -2328,7 +2328,7 @@ class PlayerActivity : WiHubBaseActivity() {
             val meta = addonClient.fetchMeta(
                 "series",
                 summary.id,
-                summary.sourceManifestUrl.ifBlank { StremioAddonClient.FENIXFLIX_MANIFEST }
+                summary.sourceManifestUrl.ifBlank { AddonCatalogClient.FENIXFLIX_MANIFEST }
             )
             if (isFinishing || isDestroyed) return@launch
             val episodes = meta?.episodes.orEmpty()

@@ -39,7 +39,7 @@ class LiveGuideActivity : WiHubBaseActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var iptvRepo: IptvRepository
 
-    private lateinit var liveFluentBlurView: ImageView
+    private lateinit var liveAcrylicBlurView: ImageView
     private lateinit var liveContentContainer: View
     private lateinit var liveSidebar: View
     private lateinit var liveBrandWordmark: View
@@ -189,8 +189,8 @@ class LiveGuideActivity : WiHubBaseActivity() {
     }
 
     private fun bindViews() {
-        liveFluentBlurView = findViewById(R.id.liveFluentBlurView)
-        FluentBackdrop.cachedAcrylicBitmap?.let { liveFluentBlurView.setImageBitmap(it) }
+        liveAcrylicBlurView = findViewById(R.id.liveAcrylicBlurView)
+        AcrylicBackdrop.cachedAcrylicBitmap?.let { liveAcrylicBlurView.setImageBitmap(it) }
 
         liveContentContainer = findViewById(R.id.liveContentContainer)
         liveSidebar = findViewById(R.id.liveSidebar)

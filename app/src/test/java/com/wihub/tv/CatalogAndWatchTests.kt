@@ -6,7 +6,7 @@ import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.catalog.MediaSortMode
 import com.wihub.tv.catalog.ResolvedStream
 import com.wihub.tv.catalog.StreamAudioProfile
-import com.wihub.tv.catalog.StremioAddonClient
+import com.wihub.tv.catalog.AddonCatalogClient
 import com.wihub.tv.data.AppRepository
 import com.wihub.tv.data.WallpaperCatalog
 import com.wihub.tv.data.WatchProgressItem
@@ -22,7 +22,7 @@ import org.junit.Test
 class CatalogAndWatchTests {
 
     @Test
-    fun parsesStremioCatalogAndMetaWithEpisodes() {
+    fun parsesAddonCatalogAndMetaWithEpisodes() {
         val catalogJson = """
             {
               "metas": [
@@ -41,7 +41,7 @@ class CatalogAndWatchTests {
             }
         """.trimIndent()
 
-        val items = StremioAddonClient.parseCatalogJson(catalogJson, "movie")
+        val items = AddonCatalogClient.parseCatalogJson(catalogJson, "movie")
         assertEquals(1, items.size)
         assertEquals("Interstellar", items[0].name)
         assertEquals("8.7", items[0].imdbRating)
@@ -59,7 +59,7 @@ class CatalogAndWatchTests {
               }
             }
         """.trimIndent()
-        val details = StremioAddonClient.parseMetaJson(metaJson, "series")
+        val details = AddonCatalogClient.parseMetaJson(metaJson, "series")
         assertNotNull(details)
         assertEquals(2, details!!.episodes.size)
         assertEquals(1, details.episodes[0].episode)
@@ -77,7 +77,7 @@ class CatalogAndWatchTests {
             }
         """.trimIndent()
 
-        val parsed = StremioAddonClient.parseStreamsJson(streamsJson, "MyAddon")
+        val parsed = AddonCatalogClient.parseStreamsJson(streamsJson, "MyAddon")
         assertEquals(2, parsed.size)
         assertTrue(parsed[0].isDirectHttp)
         assertFalse(parsed[1].isDirectHttp)
@@ -96,7 +96,7 @@ class CatalogAndWatchTests {
             }
         """.trimIndent()
 
-        val parsed = StremioAddonClient.parseStreamsJson(streamsJson, "FenixFlix")
+        val parsed = AddonCatalogClient.parseStreamsJson(streamsJson, "FenixFlix")
         assertEquals(3, parsed.size)
         assertTrue(parsed[0].isDirectHttp)
         assertTrue(parsed[0].title.contains("Dublado"))
@@ -115,7 +115,7 @@ class CatalogAndWatchTests {
             subtitle = "2024",
             backdropUrl = "",
             streamUrl = "https://x/v.mp4",
-            stremioDeepLink = "",
+            externalDeepLink = "",
             positionMs = 30 * 60_000L,
             durationMs = 132 * 60_000L,
             updatedAt = 1L
@@ -184,7 +184,7 @@ class CatalogAndWatchTests {
               ]
             }
         """.trimIndent()
-        val subs = StremioAddonClient.parseSubtitlesJson(json)
+        val subs = AddonCatalogClient.parseSubtitlesJson(json)
         assertEquals(2, subs.size)
         assertEquals("pob", subs[0].lang)
         assertTrue(subs[0].label.contains("Português (BR)"))
@@ -256,7 +256,7 @@ class CatalogAndWatchTests {
             releaseInfo = "2026",
             imdbRating = "8.5",
             description = "Follows Odysseus on his journey home.",
-            sourceManifestUrl = StremioAddonClient.CINEMETA_MANIFEST
+            sourceManifestUrl = AddonCatalogClient.CINEMETA_MANIFEST
         )
         val ptFenix = MediaItemSummary(
             id = "tt33764258",
@@ -267,14 +267,14 @@ class CatalogAndWatchTests {
             releaseInfo = "2026",
             imdbRating = "",
             description = "Acompanhe o rei grego Odisseu em sua perigosa jornada.",
-            sourceManifestUrl = StremioAddonClient.FENIXFLIX_MANIFEST
+            sourceManifestUrl = AddonCatalogClient.FENIXFLIX_MANIFEST
         )
 
         val merged = CatalogCacheManager.mergePreferPortuguese(englishImdb, ptFenix)
         assertEquals("A Odisseia", merged.name)
         assertEquals("Acompanhe o rei grego Odisseu em sua perigosa jornada.", merged.description)
         assertEquals("8.5", merged.imdbRating)
-        assertEquals(StremioAddonClient.FENIXFLIX_MANIFEST, merged.sourceManifestUrl)
+        assertEquals(AddonCatalogClient.FENIXFLIX_MANIFEST, merged.sourceManifestUrl)
     }
 
     @Test
@@ -359,16 +359,16 @@ class CatalogAndWatchTests {
 
     @Test
     fun configPersistsCustomAppOrderAndSortsInstalledApps() {
-        val customOrder = listOf("com.netflix.ninja", "org.smarttube.stable", "com.spotify.tv.android")
+        val customOrder = listOf("com.example.video", "com.example.player", "com.example.music")
         val cfg = WiHubConfig(appOrder = customOrder)
         val parsed = WiHubConfig.fromJson(cfg.toJson().toString())
         assertEquals(customOrder, parsed.appOrder)
 
         val apps = listOf(
-            "com.spotify.tv.android" to "Spotify",
+            "com.example.music" to "Music App",
             "com.other.app" to "Alpha",
-            "org.smarttube.stable" to "SmartTube",
-            "com.netflix.ninja" to "Netflix"
+            "com.example.player" to "Player App",
+            "com.example.video" to "Video App"
         )
         val sorted = AppRepository.sortByOrder(
             items = apps,
@@ -377,7 +377,7 @@ class CatalogAndWatchTests {
             customOrder = customOrder
         )
         assertEquals(
-            listOf("com.netflix.ninja", "org.smarttube.stable", "com.spotify.tv.android", "com.other.app"),
+            listOf("com.example.video", "com.example.player", "com.example.music", "com.other.app"),
             sorted.map { it.first }
         )
     }

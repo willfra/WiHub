@@ -14,11 +14,11 @@ import android.widget.LinearLayout
 
 /**
  * Global WiHub Real Acrylic Glass Popover/Modal surface.
- * Renders a soft, translucent real-screen blur ([FluentBackdrop.cachedWindowBlurBitmap])
+ * Renders a soft, translucent real-screen blur ([AcrylicBackdrop.cachedWindowBlurBitmap])
  * aligned pixel-accurately to the actual content behind this modal — with zero artificial
  * top brightening sheen and clean subtle border.
  */
-class FluentPopoverView @JvmOverloads constructor(
+class AcrylicPopoverView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0
@@ -80,8 +80,8 @@ class FluentPopoverView @JvmOverloads constructor(
             canvas.clipPath(clipPath)
 
             // 1. Prefer live window blur capturing real cards/content behind this modal
-            val blurBmp = FluentBackdrop.cachedWindowBlurBitmap?.takeIf { !it.isRecycled }
-                ?: FluentBackdrop.cachedAcrylicBitmap?.takeIf { !it.isRecycled }
+            val blurBmp = AcrylicBackdrop.cachedWindowBlurBitmap?.takeIf { !it.isRecycled }
+                ?: AcrylicBackdrop.cachedAcrylicBitmap?.takeIf { !it.isRecycled }
             val root = rootView
             val rootW = root?.width ?: 0
             val rootH = root?.height ?: 0
@@ -121,7 +121,7 @@ class FluentPopoverView @JvmOverloads constructor(
 
     /**
      * Walks up parent views to [root] summing unscaled layout + translation offsets so the
-     * cropped region of [FluentBackdrop.cachedWindowBlurBitmap] matches 1:1 with the real pixels
+     * cropped region of [AcrylicBackdrop.cachedWindowBlurBitmap] matches 1:1 with the real pixels
      * behind this popover even while spring scaleX/scaleY animations are running.
      */
     private fun resolveUnscaledLocationInRoot(root: android.view.View?, out: IntArray) {

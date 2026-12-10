@@ -126,7 +126,7 @@ object NetworkModule {
         }
     }
 
-    val stremioClient: OkHttpClient by lazy {
+    val catalogClient: OkHttpClient by lazy {
         baseClient.newBuilder()
             .dispatcher(sharedDispatcher)
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -136,7 +136,7 @@ object NetworkModule {
             .build()
     }
 
-    val stremioStreamClient: OkHttpClient by lazy {
+    val streamClient: OkHttpClient by lazy {
         baseClient.newBuilder()
             .dispatcher(streamDispatcher)
             .connectTimeout(10, TimeUnit.SECONDS)

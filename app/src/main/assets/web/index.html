@@ -40,8 +40,8 @@
       overflow-x: hidden;
     }
 
-    /* Windows Fluent Acrylic real espelhando o papel de parede da TV */
-    .fluent-bg {
+    /* fundo acrílico translúcido real espelhando o papel de parede da TV */
+    .acrylic-bg {
       position: fixed;
       inset: 0;
       z-index: -2;
@@ -52,14 +52,14 @@
       filter: blur(28px) saturate(165%) brightness(0.72);
       transform: scale(1.14);
     }
-    .fluent-scrim {
+    .acrylic-scrim {
       position: fixed;
       inset: 0;
       z-index: -1;
       background: linear-gradient(180deg, rgba(5, 10, 12, 0.44) 0%, rgba(4, 8, 10, 0.72) 52%, rgba(3, 6, 8, 0.88) 100%);
     }
 
-    /* Top bar translúcida Apple com safe-area */
+    /* Top bar translúcida com safe-area */
     .topbar {
       position: sticky;
       top: 0;
@@ -143,7 +143,7 @@
       color: var(--text-secondary);
     }
 
-    /* Linhas estilo Apple Settings */
+    /* Linhas de configuração */
     .setting-row {
       display: flex;
       align-items: center;
@@ -167,7 +167,7 @@
       margin-top: 2px;
     }
 
-    /* Switch nativo iOS */
+    /* Switch nativo */
     .switch {
       position: relative;
       display: inline-block;
@@ -212,7 +212,7 @@
       background: var(--petrol);
     }
 
-    /* Inputs com 16px mínimo (zero auto-zoom no iOS Safari) */
+    /* Inputs com 16px mínimo (evita auto-zoom em navegadores móveis) */
     .field-group { margin-top: 12px; }
     .field-label {
       display: block;
@@ -363,7 +363,7 @@
 
     .stack-gap { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
 
-    /* Barra inferior translúcida Apple com botão Salvar */
+    /* Barra inferior translúcida com botão Salvar */
     .bottom-bar {
       position: fixed;
       left: 0;
@@ -417,7 +417,7 @@
       transform: translateX(-50%) translateY(0);
     }
 
-    /* Acessibilidade Apple: reduced motion & transparency */
+    /* Acessibilidade: reduced motion & transparency */
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         animation: none !important;
@@ -434,8 +434,8 @@
   </style>
 </head>
 <body>
-  <div class="fluent-bg"></div>
-  <div class="fluent-scrim"></div>
+  <div class="acrylic-bg"></div>
+  <div class="acrylic-scrim"></div>
 
   <header class="topbar">
     <div class="topbar-inner">

@@ -1,41 +1,63 @@
 # WiHub
 
-**Launcher e hub de entretenimento para Android TV / Google TV**, desenvolvido em **Kotlin + Views/RecyclerView + Media3** e otimizado para rodar fluido mesmo em TVs com **1 GB de RAM**.
+**WiHub** é uma tela inicial e central de entretenimento para **Android TV**, desenvolvida para entregar navegação rápida, visual limpo e reprodução fluida até em Smart TVs com 1 GB de RAM.
 
-## Recursos (v1.16.0)
-- **Tela inicial híbrida em 2 páginas (Fluent Acrylic):**
-  - **Página 1 (Launcher):** Wallpaper WebP Dia/Noite (ou foto customizada enviada pelo celular), relógio + **Widget de Clima real** (Open-Meteo), **Continuar assistindo**, card inteligente **Assista agora / Já disponível / Na sua espera**, **Acesso rápido** (TV ao vivo, Entradas HDMI/USB e detecção automática de dispositivos) e **Seus apps** com reordenação no controle.
-  - **Página 2 (Hub de Streaming):** Hero cinematográfico com trailer ambiente, barra lateral retrátil e fileiras de **Filmes populares**, **Séries em alta**, **Recém-adicionados**, **Lançamentos do ano**, **Em breve**, **Mais bem avaliados (IMDb)** e **Ao vivo agora**.
-- **Ciclo de lançamento completo ("Em breve", "Nos cinemas" e avisos de estreia):**
-  - Separação automática de títulos futuros das prateleiras assistíveis e do Hero principal, reunidos na prateleira dedicada **Em breve** (Home, Filmes e Séries) via IMDb `comingSoon` + datas ISO de Cinemeta/FenixFlix, com tradução PT-BR em background e trailers inline ao focar o pôster.
-  - Tela de detalhes adaptada para títulos ainda não lançados com data exata e contagem regressiva, priorizando **Ver trailer** e **Lembrar na estreia** — liberando **Assistir (Pré-estreia)** automaticamente se algum add-on retornar stream HTTP.
-  - Sinalização de filmes **Nos cinemas** (recém-lançados que só possuem fontes CAM/TS ou aguardam lançamento digital) e marcação de **episódios futuros** em séries em andamento.
-  - Destaque automático **ESTREOU!** em **Minha área** e no card da Página 1 quando um título salvo em *Assistir depois* finalmente estreia.
-- **Filmes, Séries, Trailers & Minha Área:**
-  - Protocolo aberto de add-ons HTTP do Stremio (`manifest.json`, `catalog`, `meta`, `stream`), cache em disco com abertura instantânea, tradução PT-BR em segundo plano e seleção de fontes compatível com as capacidades reais de codec da TV.
-  - **Trailers oficiais** inline nos pôsteres/Hero e em tela cheia (dublados PT-BR + fallback IMDb).
-  - **Minha área** (`UserAreaActivity`) com histórico *Assistidos e onde parou*, *Favoritos* e *Assistir depois*.
-  - **Busca Global** por texto e voz pesquisando simultaneamente em canais ao vivo, filmes/séries e apps instalados.
-- **TV ao Vivo 100% embutida (`LiveGuideActivity` + `PlayerActivity`):**
-  - Parser streaming de playlists **M3U/M3U8** (com `#EXTVLCOPT`/`#KODIPROP`) e guia **EPG XMLTV** em SQLite leve.
-  - Player **Media3 / ExoPlayer** integrado com zapping no controle (`▲ / ▼`), troca de fonte/faixa/legenda e failover automático.
-- **Painel Web local via QR Code sob demanda (`SetupServerActivity`):**
-  - Servidor HTTP local protegido por PIN de 6 dígitos para configurar cidade do clima, wallpapers, playlists M3U/EPG e add-ons direto pelo celular na mesma rede Wi-Fi.
+## O que o WiHub oferece
+- **Tela inicial elegante:** papéis de parede dinâmicos (Dia/Noite ou foto própria enviada pelo celular), relógio, clima em tempo real, *Continuar assistindo*, *Acesso rápido* (TV ao vivo, entradas HDMI/USB e dispositivos conectados) e seus aplicativos favoritos reorganizáveis no controle.
+- **Filmes, Séries e Próximas Estreias:** catálogo organizado com tradução em português, trailers automáticos ao navegar pelos pôsteres, prateleira dedicada **Em breve** com contagem regressiva, avisos de títulos **Nos cinemas** e destaque automático quando um título salvo na sua lista finalmente estreia.
+- **TV ao Vivo integrada:** suporte a listas IPTV (M3U/M3U8) e guia de programação (EPG), com troca rápida de canais no controle remoto.
+- **Minha área e Busca Global:** histórico de reprodução, *Favoritos*, *Assistir depois* e busca por texto ou voz em filmes, séries, canais ao vivo e aplicativos.
+- **Configuração fácil pelo celular:** escaneie o QR Code na TV para configurar clima, papéis de parede, listas de canais e fontes de catálogo direto do navegador do celular, sem precisar digitar no controle remoto.
 
-## Build & Testes (Docker — sem instalar JDK/Android SDK)
-Usa a imagem `ghcr.io/cirruslabs/android-sdk:34` com o volume de cache Gradle (`cleanyourtv-gradle`):
+---
+
+## Como instalar na sua TV
+
+### 1. Baixe o aplicativo (APK)
+Acesse a página de **[Releases](../../releases)** deste repositório e baixe o arquivo `.apk` mais recente (ex.: `WiHub-v1.16.0-release.apk`).
+
+---
+
+### 2. Escolha como instalar na TV
+
+#### Opção A — Direto na TV com pen drive (mais simples)
+1. Copie o arquivo `.apk` baixado para um pen drive e conecte-o na porta USB da TV.
+2. Na TV, abra um gerenciador de arquivos (como *FX File Explorer* ou *File Commander*).
+3. Selecione o arquivo `.apk` do **WiHub** e confirme a instalação.
+4. Se o sistema solicitar, habilite **Permitir desta fonte** (instalação de apps desconhecidos) e conclua.
+
+#### Opção B — Pelo celular na mesma rede Wi-Fi
+1. Instale um app de envio de arquivos na TV e no celular (como *Send Files to TV*).
+2. Envie o `.apk` do celular para a TV.
+3. Abra o arquivo recebido na TV e clique em **Instalar**.
+
+#### Opção C — Via computador (ADB na rede local)
+Se a **Depuração USB / Depuração de rede** estiver ativada nas *Opções do desenvolvedor* da TV:
 ```powershell
-.\tools\docker-build.ps1
+adb connect <IP_DA_TV>:5555
+adb -s <IP_DA_TV>:5555 install -r WiHub-v1.16.0-release.apk
+```
+Para abrir o WiHub imediatamente:
+```powershell
+adb -s <IP_DA_TV>:5555 shell am start -n com.wihub.tv/.MainActivity
 ```
 
-## Instalar na TV via ADB
-```powershell
-# Instalar para teste (mantém o launcher anterior):
-.\tools\install.ps1 -TvHost 192.168.100.145:5555
+---
 
-# Instalar e definir o WiHub como tela inicial padrão (HOME):
-.\tools\install.ps1 -TvHost 192.168.100.145:5555 -SetAsHome
+### 3. Configuração inicial (pelo celular)
+1. Abra o **WiHub** na TV.
+2. Acesse **Ajustes → Configurar pelo celular (QR Code)**.
+3. Aponte a câmera do celular para o QR Code na tela (conectado no mesmo Wi-Fi) e digite o PIN de 6 dígitos exibido na TV.
+4. Pelo painel no celular, configure sua cidade para o clima, escolha o papel de parede e adicione suas listas M3U/EPG ou fontes de catálogo.
+
+### 4. (Opcional) Definir o WiHub como tela inicial padrão
+Caso queira que o WiHub abra automaticamente ao pressionar o botão **Home** do controle remoto (requer ADB):
+```powershell
+adb -s <IP_DA_TV>:5555 shell cmd package set-home-activity --user 0 com.wihub.tv/.MainActivity
 ```
 
-## Licença
-[MIT](LICENSE)
+---
+
+## Requisitos
+- Smart TV ou TV Box com **Android TV 8.0 (API 26) ou superior**.
+- Conexão com a internet para clima, catálogos, trailers e canais ao vivo.

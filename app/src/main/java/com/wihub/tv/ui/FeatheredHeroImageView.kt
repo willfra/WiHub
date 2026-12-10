@@ -14,7 +14,7 @@ import android.widget.FrameLayout
 import androidx.appcompat.widget.AppCompatImageView
 
 /**
- * Netflix-style feathered hero backdrop:
+ * Feathered hero backdrop:
  * - Left text area (0%..30%) fades completely to transparent so the dark background
  *   takes over behind the title/synopsis and there is zero harsh edge next to the sidebar.
  * - Right visual area stays 100% crisp with zero darkening shadow.
@@ -125,7 +125,7 @@ class FeatheredHeroImageView @JvmOverloads constructor(
             Shader.TileMode.CLAMP
         )
 
-        // Deep Netflix-style left fade: completely hidden behind sidebar & text, clear on the right
+        // Deep left fade: completely hidden behind sidebar & text, clear on the right
         leftShader = LinearGradient(
             0f, 0f, w * 0.64f, 0f,
             intArrayOf(
@@ -167,7 +167,7 @@ class FeatheredHeroImageView @JvmOverloads constructor(
 }
 
 /**
- * Container version of [FeatheredHeroImageView] that applies the exact same Netflix-style
+ * Container version of [FeatheredHeroImageView] that applies the exact same cinematic
  * left + bottom feathered alpha mask over child views (e.g. a TextureView playing an ambient
  * Hero trailer seamlessly in the exact same position and opacity shape as the hero backdrop!).
  * Hardware layer is kept ONLY while visible and attached to window.

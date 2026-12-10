@@ -9,7 +9,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.wihub.tv.catalog.CatalogCacheManager
 import com.wihub.tv.network.NetworkModule
-import com.wihub.tv.ui.FluentBackdrop
+import com.wihub.tv.ui.AcrylicBackdrop
 import java.io.File
 
 /**
@@ -48,7 +48,7 @@ class WiHubApplication : Application(), ImageLoaderFactory {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            FluentBackdrop.trimWindowBlur()
+            AcrylicBackdrop.trimWindowBlur()
         } else if (
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
@@ -64,7 +64,7 @@ class WiHubApplication : Application(), ImageLoaderFactory {
 
     private fun trimAllCaches() {
         runCatching { Coil.imageLoader(this).memoryCache?.clear() }
-        FluentBackdrop.trimWindowBlur()
+        AcrylicBackdrop.trimWindowBlur()
         CatalogCacheManager.trimMemory()
     }
 }

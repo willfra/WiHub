@@ -22,7 +22,7 @@ data class WatchProgressItem(
     val subtitle: String,
     val backdropUrl: String,
     val streamUrl: String,
-    val stremioDeepLink: String = "",
+    val externalDeepLink: String = "",
     val positionMs: Long,
     val durationMs: Long,
     val updatedAt: Long,
@@ -85,7 +85,7 @@ data class WatchNowCandidate(
 )
 
 class WatchProgressDatabase(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "wihub_watch.db", null, 7) {
+    SQLiteOpenHelper(context.applicationContext, "wihub_watch.db", null, 8) {
 
     init {
         runCatching { setWriteAheadLoggingEnabled(true) }
@@ -101,7 +101,7 @@ class WatchProgressDatabase(context: Context) :
                 subtitle TEXT NOT NULL,
                 backdrop_url TEXT NOT NULL,
                 stream_url TEXT NOT NULL,
-                stremio_deep_link TEXT NOT NULL,
+                external_deep_link TEXT NOT NULL DEFAULT '',
                 position_ms INTEGER NOT NULL,
                 duration_ms INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
@@ -151,6 +151,11 @@ class WatchProgressDatabase(context: Context) :
                 db.execSQL("ALTER TABLE user_library ADD COLUMN saved_as_upcoming INTEGER NOT NULL DEFAULT 0")
             }
         }
+        if (oldVersion < 8) {
+            runCatching {
+                db.execSQL("ALTER TABLE watch_progress ADD COLUMN external_deep_link TEXT NOT NULL DEFAULT ''")
+            }
+        }
     }
 
     private fun createUserLibraryTable(db: SQLiteDatabase) {
@@ -187,7 +192,7 @@ class WatchProgressDatabase(context: Context) :
             put("subtitle", item.subtitle)
             put("backdrop_url", item.backdropUrl)
             put("stream_url", item.streamUrl)
-            put("stremio_deep_link", "")
+            put("external_deep_link", "")
             put("position_ms", if (isDone && item.durationMs > 0L) item.durationMs else item.positionMs)
             put("duration_ms", item.durationMs)
             put("updated_at", item.updatedAt)
@@ -240,7 +245,7 @@ class WatchProgressDatabase(context: Context) :
     private fun queryWatchProgress(clause: String): List<WatchProgressItem> {
         val list = mutableListOf<WatchProgressItem>()
         readableDatabase.rawQuery(
-            "SELECT content_id, media_type, title, subtitle, backdrop_url, stream_url, stremio_deep_link, position_ms, duration_ms, updated_at, logo_url, stream_label, completed, source_manifest_url " +
+            "SELECT content_id, media_type, title, subtitle, backdrop_url, stream_url, external_deep_link, position_ms, duration_ms, updated_at, logo_url, stream_label, completed, source_manifest_url " +
                 "FROM watch_progress $clause",
             null
         ).use { c ->
@@ -253,7 +258,7 @@ class WatchProgressDatabase(context: Context) :
                         subtitle = c.getString(3),
                         backdropUrl = c.getString(4),
                         streamUrl = c.getString(5),
-                        stremioDeepLink = c.getString(6),
+                        externalDeepLink = c.getString(6),
                         positionMs = c.getLong(7),
                         durationMs = c.getLong(8),
                         updatedAt = c.getLong(9),

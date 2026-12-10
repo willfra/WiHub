@@ -13,7 +13,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.wihub.tv.R
-import com.wihub.tv.ui.FluentBackdrop
+import com.wihub.tv.ui.AcrylicBackdrop
 import com.wihub.tv.ui.RoundedOutline
 import com.wihub.tv.ui.WiHubBaseActivity
 import java.net.Inet4Address
@@ -38,8 +38,8 @@ class SetupServerActivity : WiHubBaseActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_setup_server)
 
-        val blurView: ImageView = findViewById(R.id.setupFluentBlurView)
-        FluentBackdrop.cachedAcrylicBitmap?.let { blurView.setImageBitmap(it) }
+        val blurView: ImageView = findViewById(R.id.setupAcrylicBlurView)
+        AcrylicBackdrop.cachedAcrylicBitmap?.let { blurView.setImageBitmap(it) }
 
         qrMainContent = findViewById(R.id.qrMainContent)
         connectedStateContainer = findViewById(R.id.connectedStateContainer)
@@ -96,7 +96,7 @@ class SetupServerActivity : WiHubBaseActivity() {
             .withEndAction {
                 qrMainContent.visibility = View.GONE
 
-                // 2. Reveal floating check icon + "Conectado" directly over Fluent Acrylic
+                // 2. Reveal floating check icon + "Conectado" directly over fundo acrílico
                 connectedStateContainer.visibility = View.VISIBLE
                 connectedCheckIcon.alpha = 0f
                 connectedCheckIcon.scaleX = 0.86f

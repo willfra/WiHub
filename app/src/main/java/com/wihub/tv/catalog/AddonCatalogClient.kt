@@ -16,16 +16,16 @@ import org.json.JSONObject
 import java.net.URLEncoder
 
 /**
- * Lightweight client for the open Stremio Add-on HTTP protocol:
+ * Lightweight client for WiHub's HTTP catalog & add-on endpoints:
  * /manifest.json, /catalog/{type}/{id}.json, /meta/{type}/{id}.json, /stream/{type}/{id}.json
  */
-class StremioAddonClient {
+class AddonCatalogClient {
 
     private val client: OkHttpClient
-        get() = NetworkModule.stremioClient
+        get() = NetworkModule.catalogClient
 
     private val streamClient: OkHttpClient
-        get() = NetworkModule.stremioStreamClient
+        get() = NetworkModule.streamClient
 
     suspend fun fetchPopularCatalog(
         type: String, // "movie" or "series"
@@ -318,7 +318,7 @@ class StremioAddonClient {
         val builder = Request.Builder().url(url).header("User-Agent", "WiHub/1.7")
         if (forceNetwork) builder.cacheControl(CacheControl.FORCE_NETWORK)
         val target = if (forceNetwork) streamClient else client
-        return target.awaitString(builder.build(), logTag = "WiHubStremio")
+        return target.awaitString(builder.build(), logTag = "WiHubAddon")
     }
 
     companion object {

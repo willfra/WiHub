@@ -6,9 +6,9 @@
     android:layout_height="match_parent"
     android:background="@color/bg_deep">
 
-    <!-- Mesmo fundo Fluent Acrylic da pagina de stream -->
+    <!-- Mesmo fundo fundo acrílico da pagina de stream -->
     <ImageView
-        android:id="@+id/searchFluentBlurView"
+        android:id="@+id/searchAcrylicBlurView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="centerCrop"
@@ -17,7 +17,7 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@drawable/fluent_acrylic_scrim" />
+        android:background="@drawable/acrylic_scrim" />
 
     <!-- Conteudo principal (empurrado suavemente para a direita quando a sidebar expande) -->
     <LinearLayout
@@ -32,7 +32,7 @@
         android:clipChildren="false"
         android:clipToPadding="false">
 
-        <!-- Barra de busca larga estilo Apple/Netflix com botao de microfone destacado a esquerda -->
+        <!-- Barra de busca larga padronizados WiHub com botao de microfone destacado a esquerda -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

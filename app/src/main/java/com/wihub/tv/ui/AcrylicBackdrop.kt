@@ -20,7 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Generates lightweight blurred backdrop bitmaps matching Windows Fluent Acrylic
+ * Generates lightweight blurred backdrop bitmaps matching fundo acrílico translúcido
  * on Android TV 11 (API 30) without RenderEffect:
  * - [cachedAcrylicBitmap]: saturated ambient wallpaper blur for Page 2 / Catalog backgrounds.
  * - [cachedWindowBlurBitmap]: real live-screen soft blur (radius 4) of the actual content
@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
  * - Reuses staging Bitmaps and IntArray blur buffers across captures (zero churn).
  * - Offloads CPU boxBlur3Pass onto [Dispatchers.Default] in async/off-main paths.
  */
-object FluentBackdrop {
+object AcrylicBackdrop {
 
     @Volatile
     var cachedAcrylicBitmap: Bitmap? = null

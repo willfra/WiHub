@@ -5,9 +5,9 @@
     android:layout_height="match_parent"
     android:background="@color/bg_deep">
 
-    <!-- Mesmo fundo Fluent Acrylic da Pagina 2 de stream -->
+    <!-- Mesmo fundo fundo acrílico da Pagina 2 de stream -->
     <ImageView
-        android:id="@+id/catalogFluentBlurView"
+        android:id="@+id/catalogAcrylicBlurView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="centerCrop"
@@ -16,7 +16,7 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@drawable/fluent_acrylic_scrim" />
+        android:background="@drawable/acrylic_scrim" />
 
     <!-- Conteudo principal (empurrado suavemente para a direita quando a sidebar expande) -->
     <FrameLayout
@@ -146,7 +146,7 @@
                     android:textSize="13sp" />
             </LinearLayout>
 
-            <!-- Fileiras estilo Netflix rigorosamente recortadas abaixo do Hero dinamico (zero sobreposicao!) -->
+            <!-- Fileiras de catalogo rigorosamente recortadas abaixo do Hero dinamico (zero sobreposicao!) -->
             <FrameLayout
                 android:id="@+id/catalogShelvesViewport"
                 android:layout_width="match_parent"
@@ -458,7 +458,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@drawable/fluent_acrylic_scrim" />
+            android:background="@drawable/acrylic_scrim" />
 
         <!-- Logo W no mesmo alinhamento das paginas de stream -->
         <LinearLayout

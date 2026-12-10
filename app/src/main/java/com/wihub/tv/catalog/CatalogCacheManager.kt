@@ -68,7 +68,7 @@ object CatalogCacheManager {
     private const val CACHE_FILE_NAME = "wihub_catalog_cache_v1.json"
 
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val addonClient = StremioAddonClient()
+    private val addonClient = AddonCatalogClient()
     private val refreshMutex = Mutex()
     private val metaSemaphore = Semaphore(6)
 
@@ -526,7 +526,7 @@ object CatalogCacheManager {
                 }
                 metaSemaphore.withPermit {
                     if (isNegativelyCached(item.type, item.id)) return@withPermit item
-                    val details = addonClient.fetchMeta(item.type, item.id, StremioAddonClient.FENIXFLIX_MANIFEST)
+                    val details = addonClient.fetchMeta(item.type, item.id, AddonCatalogClient.FENIXFLIX_MANIFEST)
                     val ptSummary = details?.summary
                     if (ptSummary != null && ptSummary.sourceManifestUrl.contains("fenixflix", ignoreCase = true)) {
                         val merged = mergePreferPortuguese(item, ptSummary)
@@ -558,7 +558,7 @@ object CatalogCacheManager {
             val manifest = if (!item.id.startsWith("tt", ignoreCase = true) && item.sourceManifestUrl.isNotBlank()) {
                 item.sourceManifestUrl
             } else {
-                StremioAddonClient.FENIXFLIX_MANIFEST
+                AddonCatalogClient.FENIXFLIX_MANIFEST
             }
             val details = addonClient.fetchMeta(item.type, item.id, manifest)
             val fetched = details?.summary
