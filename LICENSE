@@ -1,21 +1,39 @@
-MIT License
+Copyright (c) 2026 William França. All Rights Reserved.
 
-Copyright (c) 2026 WiHub Contributors
+LICENÇA PROPRIETÁRIA DE SOFTWARE — WIHUB
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. PROPRIEDADE E DIREITOS RESERVADOS
+Todo o código-fonte, arquivos de projeto, recursos visuais, identidade gráfica,
+documentação e binários compilados (APK) do aplicativo WiHub são de propriedade
+exclusiva do titular dos direitos autorais acima identificado. Todos os direitos
+não expressamente concedidos neste instrumento são reservados.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. PERMISSÃO LIMITADA DE USO PESSOAL (APK OFICIAL)
+É concedida ao usuário final uma licença pessoal, não exclusiva, intransferível
+e revogável para baixar, instalar e utilizar os pacotes binários (APK)
+distribuídos oficialmente pelo autor exclusivamente para uso pessoal e não
+comercial em dispositivos próprios compatíveis.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+3. RESTRIÇÕES
+Sem autorização prévia e por escrito do titular dos direitos autorais, é
+estritamente proibido:
+  (a) copiar, reproduzir, modificar, adaptar, traduzir ou criar obras derivadas
+      do código-fonte ou dos binários;
+  (b) redistribuir, sublicenciar, alugar, emprestar, vender ou disponibilizar
+      o código-fonte ou o APK a terceiros por qualquer meio;
+  (c) realizar engenharia reversa, descompilação ou desmontagem do aplicativo,
+      exceto na extensão expressamente permitida por lei aplicável;
+  (d) remover, ocultar ou alterar avisos de direitos autorais, marcas ou
+      mecanismos de licenciamento/assinatura do software;
+  (e) utilizar o software ou qualquer parte dele para fins comerciais.
+
+4. MODELOS FUTUROS DE LICENCIAMENTO
+O autor reserva-se o direito de alterar os termos de licenciamento em versões
+futuras, inclusive para introduzir planos pagos, assinaturas, licenças
+comerciais ou modalidades de apoio/doação.
+
+5. ISENÇÃO DE GARANTIAS
+O software é fornecido "no estado em que se encontra" ("AS IS"), sem garantias
+de qualquer tipo, expressas ou implícitas. Em nenhuma hipótese o autor será
+responsável por quaisquer danos diretos, indiretos, incidentais ou
+consequenciais decorrentes do uso ou da impossibilidade de uso do software.
