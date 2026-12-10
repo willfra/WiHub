@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WiHub</string>
+    <string name="tab_home">Início</string>
+    <string name="tab_live">Ao vivo</string>
+    <string name="tab_movies">Filmes e séries</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_setup">Celular (QR)</string>
+    <string name="quick_inputs">Entradas</string>
+    <string name="section_apps">Seus apps</string>
+    <string name="section_continue">Continuar assistindo</string>
+    <string name="section_live_now">Ao vivo agora</string>
+    <string name="section_inputs">Fontes e entradas</string>
+    <string name="badge_live">AO VIVO</string>
+    <string name="setup_title">Configurar WiHub pelo celular</string>
+    <string name="setup_subtitle">Aponte a câmera do celular para o QR Code na mesma rede Wi-Fi. Nada sai da sua casa.</string>
+    <string name="setup_pin_label">CÓDIGO DE ACESSO (PIN)</string>
+    <string name="setup_url_label">Ou abra no navegador:</string>
+    <string name="setup_hint_back">Pressione VOLTAR no controle para encerrar o servidor e retornar à tela inicial.</string>
+</resources>

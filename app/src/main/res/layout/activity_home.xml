@@ -1,0 +1,1508 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_deep">
+
+    <!-- Wallpaper WebP 32-bit em tela cheia (Dia / Noite automatico) -->
+    <ImageView
+        android:id="@+id/wallpaperView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:importantForAccessibility="no" />
+
+    <!-- Scrim sutil deixando o wallpaper respirar na Pagina 1 -->
+    <View
+        android:id="@+id/baseScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_scrim" />
+
+    <!-- Camada Windows Fluent Acrylic hiper-saturada e escura (revelada na Pagina 2) -->
+    <FrameLayout
+        android:id="@+id/fluentAcrylicLayer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0">
+
+        <ImageView
+            android:id="@+id/fluentBlurWallpaperView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:importantForAccessibility="no" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/fluent_acrylic_scrim" />
+    </FrameLayout>
+
+    <!-- Conteudo rolavel de 2 paginas em tela cheia -->
+    <com.wihub.tv.ui.HomeScrollView
+        android:id="@+id/homeScroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:overScrollMode="never"
+        android:scrollbars="none"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <LinearLayout
+            android:id="@+id/scrollContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="60dp"
+            android:clipChildren="false"
+            android:clipToPadding="false">
+
+            <!-- ========================================================= -->
+            <!-- PAGINA 1: WALLPAPER + CONTINUAR ASSISTINDO + ACESSO RAPIDO | SEUS APPS -->
+            <!-- ========================================================= -->
+            <LinearLayout
+                android:id="@+id/firstFoldContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="720dp"
+                android:orientation="vertical"
+                android:paddingStart="36dp"
+                android:paddingTop="74dp"
+                android:paddingEnd="36dp"
+                android:paddingBottom="10dp"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <!-- Respiro panoramico para admirar o papel de parede -->
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:minHeight="140dp" />
+
+                <!-- DOCK SUPERIOR: CONTINUAR ASSISTINDO (scroll com fade esq/dir) | ASSISTA AGORA (CSS sticky a direita) -->
+                <androidx.constraintlayout.widget.ConstraintLayout
+                    android:id="@+id/continueSection"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="16dp"
+                    android:visibility="gone"
+                    android:clipChildren="false"
+                    android:clipToPadding="false">
+
+                    <!-- Esquerda: Continuar assistindo (cresce com os itens e trava com scroll + fade qdo Assista agora encosta na borda direita) -->
+                    <LinearLayout
+                        android:id="@+id/continueBlock"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        app:layout_constrainedWidth="true"
+                        app:layout_constraintBottom_toBottomOf="parent"
+                        app:layout_constraintEnd_toStartOf="@id/continueWatchNowDivider"
+                        app:layout_constraintHorizontal_bias="0"
+                        app:layout_constraintHorizontal_chainStyle="packed"
+                        app:layout_constraintStart_toStartOf="parent">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="3dp"
+                            android:text="@string/section_continue"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="15sp"
+                            android:fontFamily="sans-serif-medium"
+                            android:shadowColor="#38000000"
+                            android:shadowDy="0.5"
+                            android:shadowRadius="1.2" />
+
+                        <com.wihub.tv.ui.FadingEdgeRecyclerView
+                            android:id="@+id/continueRecycler"
+                            android:layout_width="wrap_content"
+                            android:layout_height="172dp"
+                            android:layout_marginStart="-12dp"
+                            android:clipChildren="false"
+                            android:clipToPadding="false"
+                            android:paddingStart="12dp"
+                            android:paddingTop="10dp"
+                            android:paddingEnd="0dp"
+                            android:paddingBottom="10dp"
+                            android:overScrollMode="never" />
+                    </LinearLayout>
+
+                    <!-- Separador vertical identico ao dock inferior, respeitando folga simetrica em ambos os lados da fumacinha -->
+                    <View
+                        android:id="@+id/continueWatchNowDivider"
+                        android:layout_width="1dp"
+                        android:layout_height="120dp"
+                        android:layout_marginStart="16dp"
+                        android:layout_marginEnd="18dp"
+                        android:layout_marginBottom="18dp"
+                        android:background="#36F7F5EA"
+                        android:visibility="gone"
+                        app:layout_constraintBottom_toBottomOf="parent"
+                        app:layout_constraintEnd_toStartOf="@id/watchNowBlock"
+                        app:layout_constraintStart_toEndOf="@id/continueBlock" />
+
+                    <!-- Assista agora: acompanha Continuar assistindo e gruda (sticky) na borda direita quando a fila enche -->
+                    <LinearLayout
+                        android:id="@+id/watchNowBlock"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        app:layout_constraintBottom_toBottomOf="parent"
+                        app:layout_constraintEnd_toEndOf="parent"
+                        app:layout_constraintHorizontal_bias="0"
+                        app:layout_constraintStart_toEndOf="@id/continueWatchNowDivider">
+
+                        <TextView
+                            android:id="@+id/watchNowHeaderTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="3dp"
+                            android:text="Assista agora"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="15sp"
+                            android:fontFamily="sans-serif-medium"
+                            android:shadowColor="#38000000"
+                            android:shadowDy="0.5"
+                            android:shadowRadius="1.2" />
+
+                        <FrameLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="172dp"
+                            android:paddingTop="10dp"
+                            android:paddingBottom="10dp"
+                            android:clipChildren="false"
+                            android:clipToPadding="false">
+
+                            <FrameLayout
+                                android:id="@+id/watchNowCard"
+                                android:layout_width="276dp"
+                                android:layout_height="152dp"
+                                android:background="@color/brand_petrol"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:focusableInTouchMode="false"
+                                android:foreground="@drawable/app_card_focus_ring">
+
+                                <ImageView
+                                    android:id="@+id/watchNowThumb"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:importantForAccessibility="no"
+                                    android:scaleType="centerCrop" />
+
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="78dp"
+                                    android:layout_gravity="bottom"
+                                    android:background="@drawable/card_bottom_gradient" />
+
+                                <!-- Micro tag Assistir depois no topo esquerdo -->
+                                <LinearLayout
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="top|start"
+                                    android:layout_margin="8dp"
+                                    android:background="@drawable/poster_badge_bg"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal"
+                                    android:paddingStart="7dp"
+                                    android:paddingTop="3dp"
+                                    android:paddingEnd="8dp"
+                                    android:paddingBottom="3dp">
+
+                                    <ImageView
+                                        android:layout_width="12dp"
+                                        android:layout_height="12dp"
+                                        android:layout_marginEnd="5dp"
+                                        android:importantForAccessibility="no"
+                                        android:src="@drawable/ic_nav_watch_later_filled" />
+
+                                    <TextView
+                                        android:id="@+id/watchNowTagText"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:fontFamily="sans-serif-medium"
+                                        android:text="Na sua lista"
+                                        android:textColor="@color/brand_lime"
+                                        android:textSize="10.5sp" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_gravity="bottom"
+                                    android:orientation="vertical"
+                                    android:paddingStart="12dp"
+                                    android:paddingEnd="12dp"
+                                    android:paddingBottom="10dp">
+
+                                    <TextView
+                                        android:id="@+id/watchNowTitle"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:ellipsize="end"
+                                        android:fontFamily="sans-serif-medium"
+                                        android:singleLine="true"
+                                        android:textColor="@color/brand_ivory"
+                                        android:textSize="14sp" />
+
+                                    <TextView
+                                        android:id="@+id/watchNowSubtitle"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:ellipsize="end"
+                                        android:singleLine="true"
+                                        android:textColor="#B8F7F5EA"
+                                        android:textSize="11.5sp" />
+                                </LinearLayout>
+                            </FrameLayout>
+                        </FrameLayout>
+                    </LinearLayout>
+                </androidx.constraintlayout.widget.ConstraintLayout>
+
+                <!-- LINHA INFERIOR: ACESSO RAPIDO (esquerda) | SEUS APPS (direita) -->
+                <LinearLayout
+                    android:id="@+id/bottomDockRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="bottom"
+                    android:orientation="horizontal"
+                    android:clipChildren="false"
+                    android:clipToPadding="false">
+
+                    <!-- Bloco ACESSO RAPIDO: TV ao vivo + Entradas (encolhe p/ icone qdo HDMI/USB ativo) + Cards ativos -->
+                    <LinearLayout
+                        android:id="@+id/quickAccessSection"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:clipChildren="false"
+                        android:clipToPadding="false">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="3dp"
+                            android:text="Acesso rápido"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="15sp"
+                            android:fontFamily="sans-serif-medium"
+                            android:shadowColor="#38000000"
+                            android:shadowDy="0.5"
+                            android:shadowRadius="1.2" />
+
+                        <LinearLayout
+                            android:id="@+id/quickAccessCardsRow"
+                            android:layout_width="wrap_content"
+                            android:layout_height="104dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingTop="10dp"
+                            android:paddingBottom="10dp"
+                            android:clipChildren="false"
+                            android:clipToPadding="false">
+
+                            <!-- Card TV ao vivo (vidro branco estilo Apple) -->
+                            <LinearLayout
+                                android:id="@+id/btnQuickLiveTv"
+                                android:layout_width="132dp"
+                                android:layout_height="84dp"
+                                android:layout_marginEnd="10dp"
+                                android:background="@drawable/quick_access_card_bg"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:focusableInTouchMode="false"
+                                android:gravity="center"
+                                android:orientation="vertical"
+                                android:padding="10dp">
+
+                                <ImageView
+                                    android:layout_width="24dp"
+                                    android:layout_height="24dp"
+                                    android:src="@drawable/ic_nav_tv"
+                                    android:importantForAccessibility="no" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:singleLine="true"
+                                    android:text="TV ao vivo"
+                                    android:textColor="@color/brand_ivory"
+                                    android:textSize="12.5sp" />
+                            </LinearLayout>
+
+                            <!-- Card Entradas (132dp com texto quando ocioso; encolhe para 64dp so icone quando Xbox/Notebook/USB conecta!) -->
+                            <LinearLayout
+                                android:id="@+id/btnQuickInputs"
+                                android:layout_width="132dp"
+                                android:layout_height="84dp"
+                                android:layout_marginEnd="10dp"
+                                android:background="@drawable/quick_access_card_bg"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:focusableInTouchMode="false"
+                                android:gravity="center"
+                                android:orientation="vertical"
+                                android:padding="10dp">
+
+                                <ImageView
+                                    android:layout_width="24dp"
+                                    android:layout_height="24dp"
+                                    android:src="@drawable/ic_nav_inputs"
+                                    android:importantForAccessibility="no" />
+
+                                <TextView
+                                    android:id="@+id/btnQuickInputsLabel"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:singleLine="true"
+                                    android:text="Entradas"
+                                    android:textColor="@color/brand_ivory"
+                                    android:textSize="12.5sp" />
+                            </LinearLayout>
+
+                            <!-- Cards inteligentes que nascem automaticamente ao lado de Entradas (Xbox verde, Notebook, Pen Drive) -->
+                            <androidx.recyclerview.widget.RecyclerView
+                                android:id="@+id/smartDevicesRecycler"
+                                android:layout_width="wrap_content"
+                                android:layout_height="84dp"
+                                android:visibility="gone"
+                                android:clipChildren="false"
+                                android:clipToPadding="false"
+                                android:overScrollMode="never" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Separador vertical discreto entre Acesso rapido e Seus apps -->
+                    <View
+                        android:layout_width="1dp"
+                        android:layout_height="62dp"
+                        android:layout_marginStart="8dp"
+                        android:layout_marginEnd="18dp"
+                        android:layout_marginBottom="15dp"
+                        android:background="#2EFFFFFF" />
+
+                    <!-- Bloco SEUS APPS -->
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical"
+                        android:clipChildren="false"
+                        android:clipToPadding="false">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="3dp"
+                            android:text="@string/section_apps"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="15sp"
+                            android:fontFamily="sans-serif-medium"
+                            android:shadowColor="#38000000"
+                            android:shadowDy="0.5"
+                            android:shadowRadius="1.2" />
+
+                        <com.wihub.tv.ui.FadingEdgeRecyclerView
+                            android:id="@+id/appsRecycler"
+                            android:layout_width="match_parent"
+                            android:layout_height="104dp"
+                            android:layout_marginStart="-12dp"
+                            android:clipChildren="false"
+                            android:clipToPadding="false"
+                            android:paddingStart="12dp"
+                            android:paddingTop="10dp"
+                            android:paddingBottom="10dp"
+                            android:overScrollMode="never" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Indicador discreto de scroll -->
+                <ImageView
+                    android:id="@+id/scrollHintIcon"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="2dp"
+                    android:alpha="0.72"
+                    android:src="@drawable/ic_chevron_down"
+                    android:importantForAccessibility="no" />
+            </LinearLayout>
+
+            <!-- ========================================================= -->
+            <!-- PAGINA 2: STREAMING ESTILO NETFLIX (empurrado pela sidebar) -->
+            <!-- ========================================================= -->
+            <LinearLayout
+                android:id="@+id/hubPageContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="720dp"
+                android:orientation="vertical"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <!-- 1. HERO CINEMATOGRAFICO ESTILO NETFLIX: lado esquerdo bem escuro/sumido, lado direito limpo sem sombra no topo -->
+                <FrameLayout
+                    android:id="@+id/heroBannerSection"
+                    android:layout_width="match_parent"
+                    android:layout_height="418dp"
+                    android:clipChildren="false"
+                    android:clipToPadding="false">
+
+                    <!-- Foto do Hero comecando em 0dp com fade esquerdo total (zero corte entre sidebar e hero!) -->
+                    <!-- Video trailer ambiente do Hero (mesma posicao e mesmo fade esquerdo/inferior que o backdrop!) -->
+                    <com.wihub.tv.ui.FeatheredVideoContainer
+                        android:id="@+id/heroBannerVideoContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:alpha="0"
+                        android:visibility="gone" />
+
+                    <com.wihub.tv.ui.FeatheredHeroImageView
+                        android:id="@+id/heroBannerBackdrop"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:scaleType="centerCrop"
+                        android:importantForAccessibility="no" />
+
+                    <!-- Informacoes e botoes estilo Apple/Netflix a esquerda -->
+                    <LinearLayout
+                        android:layout_width="590dp"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="bottom|start"
+                        android:orientation="vertical"
+                        android:paddingStart="96dp"
+                        android:paddingEnd="24dp"
+                        android:paddingBottom="30dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false">
+
+                        <!-- Logo oficial do filme/serie (escalavel via Metahub/FenixFlix; oculta texto se carregar!) -->
+                        <ImageView
+                            android:id="@+id/heroBannerLogo"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:adjustViewBounds="true"
+                            android:maxWidth="360dp"
+                            android:maxHeight="84dp"
+                            android:scaleType="fitStart"
+                            android:visibility="gone"
+                            android:importantForAccessibility="no" />
+
+                        <!-- Titulo grande fallback (40sp bold) caso o titulo nao tenha logo -->
+                        <TextView
+                            android:id="@+id/heroBannerTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-black"
+                            android:maxLines="2"
+                            android:text="Carregando destaques..."
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="40sp" />
+
+                        <!-- Linha unica: Em destaque (Lima) • Filme • 2014 • ★ 8,7 • PT-BR (Marfim) -->
+                        <TextView
+                            android:id="@+id/heroBannerMeta"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:ellipsize="end"
+                            android:singleLine="true"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/heroBannerDesc"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:ellipsize="end"
+                            android:lineSpacingExtra="2dp"
+                            android:maxLines="3"
+                            android:textColor="#CCF7F5EA"
+                            android:textSize="13.5sp" />
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="16dp"
+                            android:orientation="horizontal"
+                            android:clipChildren="false"
+                            android:clipToPadding="false">
+
+                            <TextView
+                                android:id="@+id/btnHeroWatch"
+                                android:layout_width="wrap_content"
+                                android:layout_height="40dp"
+                                android:layout_marginEnd="12dp"
+                                android:background="@drawable/hero_primary_btn_bg"
+                                android:clickable="true"
+                                android:drawableStart="@drawable/ic_play_dark"
+                                android:drawablePadding="8dp"
+                                android:focusable="true"
+                                android:focusableInTouchMode="false"
+                                android:fontFamily="sans-serif-medium"
+                                android:gravity="center_vertical"
+                                android:paddingStart="20dp"
+                                android:paddingEnd="22dp"
+                                android:singleLine="true"
+                                android:text="Assistir"
+                                android:textColor="@color/brand_petrol"
+                                android:textSize="13.5sp" />
+
+                            <TextView
+                                android:id="@+id/btnHeroDetails"
+                                style="@style/WiHubTopTab"
+                                android:layout_height="40dp"
+                                android:paddingStart="18dp"
+                                android:paddingEnd="18dp"
+                                android:text="Mais informações" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </FrameLayout>
+
+                <!-- Container das fileiras da Pagina 2 (comeca em 82dp = borda da Sidebar, com fumaca de transparencia real!) -->
+                <LinearLayout
+                    android:id="@+id/hubRowsContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="82dp"
+                    android:clipChildren="false"
+                    android:clipToPadding="false">
+
+                    <!-- 2. FILMES POPULARES -->
+                    <LinearLayout
+                        android:id="@+id/popularHeaderRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:layout_marginBottom="3dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="36dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Filmes populares"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="17sp"
+                            android:fontFamily="sans-serif-medium" />
+                    </LinearLayout>
+
+                    <com.wihub.tv.ui.FadingEdgeRecyclerView
+                        android:id="@+id/popularRecycler"
+                        android:layout_width="match_parent"
+                        android:layout_height="236dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:paddingStart="14dp"
+                        android:paddingTop="14dp"
+                        android:paddingEnd="36dp"
+                        android:paddingBottom="14dp"
+                        android:overScrollMode="never"
+                        android:visibility="gone" />
+
+                    <!-- 3. SERIES POPULARES -->
+                    <TextView
+                        android:id="@+id/seriesHeaderTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:layout_marginBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:text="Séries em alta"
+                        android:textColor="@color/brand_ivory"
+                        android:textSize="17sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:visibility="gone" />
+
+                    <com.wihub.tv.ui.FadingEdgeRecyclerView
+                        android:id="@+id/seriesRecycler"
+                        android:layout_width="match_parent"
+                        android:layout_height="236dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:paddingStart="14dp"
+                        android:paddingTop="14dp"
+                        android:paddingEnd="36dp"
+                        android:paddingBottom="14dp"
+                        android:overScrollMode="never"
+                        android:visibility="gone" />
+
+                    <!-- 4. RECEM-ADICIONADOS (intercalado 1 sim, 1 nao entre todas as fontes) -->
+                    <TextView
+                        android:id="@+id/recommendedHeaderTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:layout_marginBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:text="Recém-adicionados"
+                        android:textColor="@color/brand_ivory"
+                        android:textSize="17sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:visibility="gone" />
+
+                    <com.wihub.tv.ui.FadingEdgeRecyclerView
+                        android:id="@+id/recommendedRecycler"
+                        android:layout_width="match_parent"
+                        android:layout_height="236dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:paddingStart="14dp"
+                        android:paddingTop="14dp"
+                        android:paddingEnd="36dp"
+                        android:paddingBottom="14dp"
+                        android:overScrollMode="never"
+                        android:visibility="gone" />
+
+                    <!-- 4B. LANCAMENTOS DO ANO (IMDb com ranking #1, #2, #3...) -->
+                    <TextView
+                        android:id="@+id/yearReleasesHeaderTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:layout_marginBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:text="Lançamentos de 2026"
+                        android:textColor="@color/brand_ivory"
+                        android:textSize="17sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:visibility="gone" />
+
+                    <com.wihub.tv.ui.FadingEdgeRecyclerView
+                        android:id="@+id/yearReleasesRecycler"
+                        android:layout_width="match_parent"
+                        android:layout_height="236dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:paddingStart="14dp"
+                        android:paddingTop="14dp"
+                        android:paddingEnd="36dp"
+                        android:paddingBottom="14dp"
+                        android:overScrollMode="never"
+                        android:visibility="gone" />
+
+                    <!-- 4B2. EM BREVE (Proximas estreias de filmes e series com contagem regressiva e trailers) -->
+                    <TextView
+                        android:id="@+id/upcomingHeaderTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:layout_marginBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:text="Em breve"
+                        android:textColor="@color/brand_ivory"
+                        android:textSize="17sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:visibility="gone" />
+
+                    <com.wihub.tv.ui.FadingEdgeRecyclerView
+                        android:id="@+id/upcomingRecycler"
+                        android:layout_width="match_parent"
+                        android:layout_height="236dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:paddingStart="14dp"
+                        android:paddingTop="14dp"
+                        android:paddingEnd="36dp"
+                        android:paddingBottom="14dp"
+                        android:overScrollMode="never"
+                        android:visibility="gone" />
+
+                    <!-- 4C. MAIS BEM AVALIADOS (IMDb) -->
+                    <TextView
+                        android:id="@+id/topRatedHeaderTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:layout_marginBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:text="Mais bem avaliados (IMDb)"
+                        android:textColor="@color/brand_ivory"
+                        android:textSize="17sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:visibility="gone" />
+
+                    <com.wihub.tv.ui.FadingEdgeRecyclerView
+                        android:id="@+id/topRatedRecycler"
+                        android:layout_width="match_parent"
+                        android:layout_height="236dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:paddingStart="14dp"
+                        android:paddingTop="14dp"
+                        android:paddingEnd="36dp"
+                        android:paddingBottom="14dp"
+                        android:overScrollMode="never"
+                        android:visibility="gone" />
+
+                    <!-- 5. AO VIVO AGORA -->
+                    <LinearLayout
+                        android:id="@+id/liveSectionHeader"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:layout_marginBottom="0dp"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="36dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/section_live_now"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="17sp"
+                            android:fontFamily="sans-serif-medium" />
+
+                        <TextView
+                            android:id="@+id/liveNowStatus"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:layout_weight="1"
+                            android:text="Carregando canais..."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp"
+                            android:singleLine="true"
+                            android:ellipsize="end" />
+                    </LinearLayout>
+
+                    <com.wihub.tv.ui.FadingEdgeRecyclerView
+                        android:id="@+id/liveNowRecycler"
+                        android:layout_width="match_parent"
+                        android:layout_height="136dp"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:paddingStart="14dp"
+                        android:paddingTop="12dp"
+                        android:paddingEnd="36dp"
+                        android:paddingBottom="12dp"
+                        android:overScrollMode="never" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </com.wihub.tv.ui.HomeScrollView>
+
+    <!-- TOP BAR DA PAGINA 1 (Data/Hora | Clima + somente Ajustes; Entradas agora mora em Acesso rapido!) -->
+    <LinearLayout
+        android:id="@+id/topBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="36dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="36dp"
+        android:paddingBottom="10dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="30dp"
+            android:layout_weight="1" />
+
+        <!-- Data, Hora | Icone clima, Temperatura, Local -->
+        <LinearLayout
+            android:id="@+id/headerStatusGroup"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="16dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextClock
+                android:id="@+id/heroDate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:format12Hour="EEE, d 'de' MMM"
+                android:format24Hour="EEE, d 'de' MMM"
+                android:textColor="@color/text_secondary"
+                android:textSize="16sp"
+                android:shadowColor="#38000000"
+                android:shadowDy="0.5"
+                android:shadowRadius="1.2" />
+
+            <TextClock
+                android:id="@+id/heroClock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:format12Hour="HH:mm"
+                android:format24Hour="HH:mm"
+                android:fontFamily="sans-serif-medium"
+                android:includeFontPadding="false"
+                android:textColor="@color/brand_ivory"
+                android:textSize="26sp"
+                android:shadowColor="#38000000"
+                android:shadowDy="0.5"
+                android:shadowRadius="1.2" />
+
+            <View
+                android:id="@+id/weatherDivider"
+                android:layout_width="1dp"
+                android:layout_height="24dp"
+                android:layout_marginStart="16dp"
+                android:layout_marginEnd="16dp"
+                android:background="#44F7F5EA" />
+
+            <LinearLayout
+                android:id="@+id/weatherBox"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/weatherIcon"
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:src="@drawable/ic_weather_cloud"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/weatherTemp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:includeFontPadding="false"
+                    android:text="-- °C"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="20sp"
+                    android:shadowColor="#38000000"
+                    android:shadowDy="0.5"
+                    android:shadowRadius="1.2" />
+
+                <TextView
+                    android:id="@+id/weatherDesc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="9dp"
+                    android:text="São Paulo"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="16sp"
+                    android:shadowColor="#38000000"
+                    android:shadowDy="0.5"
+                    android:shadowRadius="1.2" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Botao Ajustes estilo Apple translucido com icone macio arredondado -->
+        <ImageButton
+            android:id="@+id/btnTopSettings"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/glass_circle_btn_bg"
+            android:contentDescription="Ajustes"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:padding="9dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_nav_settings" />
+    </LinearLayout>
+
+    <!-- SIDEBAR TRANSPARENTE COM ICONES ARREDONDADOS (centralizada + aba ativa em Lima + Usuario fixo no rodape) -->
+    <FrameLayout
+        android:id="@+id/hubSidebar"
+        android:layout_width="82dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:alpha="0"
+        android:background="@android:color/transparent"
+        android:paddingStart="16dp"
+        android:paddingEnd="12dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/sideSearch"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/sidebar_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_nav_search"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/sideLabelSearch"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:alpha="0"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:text="Buscar"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/sideHome"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/sidebar_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:id="@+id/sideIconHome"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_nav_home"
+                    app:tint="@color/brand_lime"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/sideLabelHome"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:alpha="0"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:text="Início"
+                    android:textColor="@color/brand_lime"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/sideMovies"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/sidebar_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_nav_movies"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/sideLabelMovies"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:alpha="0"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:text="Filmes"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/sideSeries"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/sidebar_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_nav_series"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/sideLabelSeries"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:alpha="0"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:text="Séries"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/sideLive"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:background="@drawable/sidebar_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center_vertical"
+                android:nextFocusDown="@id/sideProfile"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_nav_tv"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/sideLabelLive"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:alpha="0"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:text="TV ao vivo"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- ICONE DE USUARIO FIXO NO RODAPE DA SIDEBAR (mesmo espacamento do W no topo) -->
+        <LinearLayout
+            android:id="@+id/sideProfile"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_gravity="bottom|start"
+            android:layout_marginBottom="20dp"
+            android:background="@drawable/sidebar_item_bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:gravity="center_vertical"
+            android:nextFocusUp="@id/sideLive"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingEnd="12dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:src="@drawable/ic_nav_user"
+                android:importantForAccessibility="no" />
+
+            <TextView
+                android:id="@+id/sideLabelProfile"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:alpha="0"
+                android:fontFamily="sans-serif-medium"
+                android:singleLine="true"
+                android:text="Minha área"
+                android:textColor="@color/brand_ivory"
+                android:textSize="14sp"
+                android:visibility="gone" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- LOGO PERSISTENTE ANIMADA NO TOPO ESQUERDO -->
+    <LinearLayout
+        android:id="@+id/brandLogoPersistent"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="36dp"
+        android:layout_marginTop="20dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <ImageView
+            android:id="@+id/brandLogoMark"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:adjustViewBounds="true"
+            android:src="@drawable/logo_wihub_mark_inline"
+            android:contentDescription="@string/app_name" />
+
+        <ImageView
+            android:id="@+id/brandLogoText"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="4dp"
+            android:adjustViewBounds="true"
+            android:src="@drawable/logo_wihub_text"
+            android:importantForAccessibility="no" />
+    </LinearLayout>
+
+    <!-- OVERLAY SPOTLIGHT PARA POPOVERS (nao escurece o botao/card que abriu o modal!) -->
+    <com.wihub.tv.ui.SpotlightScrimView
+        android:id="@+id/popoverScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <!-- BANNER DISCRETO DE MODO REORDENAR APPS -->
+    <com.wihub.tv.ui.FluentPopoverView
+        android:id="@+id/reorderHintBanner"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="132dp"
+        android:elevation="20dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="20dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="10dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/reorderHintText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:text="◀  ▶  Mover aplicativo   ·   OK para fixar   ·   Voltar para cancelar"
+            android:textColor="@color/brand_ivory"
+            android:textSize="13sp" />
+    </com.wihub.tv.ui.FluentPopoverView>
+
+    <!-- PAINEL FLUTUANTE GLOBAL: ACOES DO APP (segurar OK em Seus apps — opcoes sem fundo de card) -->
+    <com.wihub.tv.ui.FluentPopoverView
+        android:id="@+id/appActionsPopover"
+        android:layout_width="270dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:elevation="24dp"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/appActionsTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="12dp"
+            android:layout_marginBottom="8dp"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:singleLine="true"
+            android:text="Aplicativo"
+            android:textColor="#B8F7F5EA"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/optAppReorder"
+            style="@style/WiHubModalOption"
+            android:layout_marginBottom="2dp"
+            android:drawableStart="@drawable/ic_app_reorder"
+            android:text="Reordenar" />
+
+        <TextView
+            android:id="@+id/optAppUninstall"
+            style="@style/WiHubModalOption"
+            android:drawableStart="@drawable/ic_app_uninstall"
+            android:text="Desinstalar"
+            android:textColor="#FFFF9A9A" />
+    </com.wihub.tv.ui.FluentPopoverView>
+
+    <!-- PAINEL FLUTUANTE: ENTRADAS HDMI / TV (Global Fluent Glass com Blur Real) -->
+    <com.wihub.tv.ui.FluentPopoverView
+        android:id="@+id/inputsPopover"
+        android:layout_width="320dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="36dp"
+        android:layout_marginBottom="126dp"
+        android:elevation="24dp"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginBottom="8dp"
+            android:fontFamily="sans-serif-medium"
+            android:text="Fontes e entradas"
+            android:textColor="#B8F7F5EA"
+            android:textSize="13sp" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/popoverInputsRecycler"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:overScrollMode="never" />
+    </com.wihub.tv.ui.FluentPopoverView>
+
+    <!-- PAINEL FLUTUANTE: AJUSTES (sem titulo, opcoes limpas estilo sidebar, vidro acrilico real) -->
+    <com.wihub.tv.ui.FluentPopoverView
+        android:id="@+id/settingsPopover"
+        android:layout_width="340dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="68dp"
+        android:layout_marginEnd="36dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:elevation="24dp"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/optSettingsQr"
+            style="@style/WiHubModalOption"
+            android:layout_marginBottom="2dp"
+            android:drawableStart="@drawable/ic_qr"
+            android:text="Configurar pelo celular (QR)" />
+
+        <TextView
+            android:id="@+id/optSettingsWallpaper"
+            style="@style/WiHubModalOption"
+            android:layout_marginBottom="2dp"
+            android:drawableStart="@drawable/ic_nav_home"
+            android:text="Trocar papel de parede" />
+
+        <TextView
+            android:id="@+id/optSettingsRefreshIptv"
+            style="@style/WiHubModalOption"
+            android:layout_marginBottom="2dp"
+            android:drawableStart="@drawable/ic_nav_tv"
+            android:text="Atualizar canais &amp; guia EPG" />
+
+        <TextView
+            android:id="@+id/optSettingsAutoLocation"
+            style="@style/WiHubModalOption"
+            android:layout_marginBottom="6dp"
+            android:drawableStart="@drawable/ic_weather_cloud"
+            android:text="Localização automática: Desativada" />
+
+        <!-- Controle proporcional do tamanho da UI (80%..135%) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingEnd="8dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="sans-serif-medium"
+                android:text="Tamanho da tela"
+                android:textColor="@color/brand_ivory"
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/btnUiScaleMinus"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="@drawable/modal_option_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center"
+                android:text="−"
+                android:textColor="@color/brand_ivory"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/txtUiScaleValue"
+                android:layout_width="52dp"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:text="100%"
+                android:textColor="@color/brand_lime"
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/btnUiScalePlus"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="@drawable/modal_option_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center"
+                android:text="+"
+                android:textColor="@color/brand_ivory"
+                android:textSize="18sp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="12dp"
+            android:layout_marginBottom="6dp"
+            android:background="#22F7F5EA" />
+
+        <TextView
+            android:id="@+id/optSettingsAndroidTv"
+            style="@style/WiHubModalOption"
+            android:drawableStart="@drawable/ic_nav_settings"
+            android:text="Configurações da TV (Android)" />
+
+        <TextView
+            android:id="@+id/txtSettingsAppVersion"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:letterSpacing="0.04"
+            android:text="WiHub  •  v1.14.0"
+            android:textColor="#80F7F5EA"
+            android:textSize="11.5sp" />
+    </com.wihub.tv.ui.FluentPopoverView>
+
+    <!-- TELA DE CARREGAMENTO / SPLASH ANIMADA (verde petroleo oficial #0C2B28 + logo HD centralizada) -->
+    <FrameLayout
+        android:id="@+id/launchSplashOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#FF0C2B28"
+        android:clickable="true"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:elevation="40dp"
+        android:visibility="gone">
+
+        <!-- Veu de blur sutil usado na transicao de saida (desvanecer revelando o app carregado) -->
+        <ImageView
+            android:id="@+id/splashExitBlurLayer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+
+        <LinearLayout
+            android:id="@+id/splashLogoContainer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="72dp">
+
+            <ImageView
+                android:id="@+id/splashLogoMark"
+                android:layout_width="wrap_content"
+                android:layout_height="96dp"
+                android:layout_marginEnd="8dp"
+                android:adjustViewBounds="true"
+                android:contentDescription="@string/app_name"
+                android:src="@drawable/splash_wihub_mark" />
+
+            <ImageView
+                android:id="@+id/splashLetterW"
+                android:layout_width="wrap_content"
+                android:layout_height="96dp"
+                android:adjustViewBounds="true"
+                android:importantForAccessibility="no"
+                android:src="@drawable/splash_letter_w" />
+
+            <ImageView
+                android:id="@+id/splashLetterI"
+                android:layout_width="wrap_content"
+                android:layout_height="96dp"
+                android:adjustViewBounds="true"
+                android:importantForAccessibility="no"
+                android:src="@drawable/splash_letter_i" />
+
+            <ImageView
+                android:id="@+id/splashLetterH"
+                android:layout_width="wrap_content"
+                android:layout_height="96dp"
+                android:adjustViewBounds="true"
+                android:importantForAccessibility="no"
+                android:src="@drawable/splash_letter_h" />
+
+            <ImageView
+                android:id="@+id/splashLetterU"
+                android:layout_width="wrap_content"
+                android:layout_height="96dp"
+                android:adjustViewBounds="true"
+                android:importantForAccessibility="no"
+                android:src="@drawable/splash_letter_u" />
+
+            <ImageView
+                android:id="@+id/splashLetterB"
+                android:layout_width="wrap_content"
+                android:layout_height="96dp"
+                android:adjustViewBounds="true"
+                android:importantForAccessibility="no"
+                android:src="@drawable/splash_letter_b" />
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

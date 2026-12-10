@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp"
+    android:height="22dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Icone discreto de camadas/fontes de stream (Alterar fonte) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFF7F5EA"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12,3 L3,8 L12,13 L21,8 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFF7F5EA"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M3,12.5 L12,17.5 L21,12.5" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFF7F5EA"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M3,17 L12,22 L21,17" />
+</vector>

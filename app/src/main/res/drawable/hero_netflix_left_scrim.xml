@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Mascara esquerda cinematografica estilo Netflix TV -->
+    <gradient
+        android:angle="0"
+        android:startColor="#F2040A09"
+        android:centerColor="#A8040A09"
+        android:endColor="#00040A09"
+        android:centerX="0.46" />
+</shape>

@@ -1,0 +1,194 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_deep">
+
+    <!-- Mesmo fundo Fluent Acrylic das demais telas do WiHub -->
+    <ImageView
+        android:id="@+id/setupFluentBlurView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:importantForAccessibility="no" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/fluent_acrylic_scrim" />
+
+    <!-- Logo oficial WiHub no topo esquerdo -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="42dp"
+        android:layout_marginTop="28dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:adjustViewBounds="true"
+            android:src="@drawable/logo_wihub_mark_inline"
+            android:contentDescription="@string/app_name" />
+
+        <ImageView
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="5dp"
+            android:adjustViewBounds="true"
+            android:src="@drawable/logo_wihub_text"
+            android:importantForAccessibility="no" />
+    </LinearLayout>
+
+    <!-- Conteudo principal SEM card e SEM fundo: flutuando direto sobre o Fluent Acrylic -->
+    <LinearLayout
+        android:id="@+id/qrMainContent"
+        android:layout_width="900dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp">
+
+        <!-- Coluna Esquerda: Titulo, instrucao limpa, PIN em destaque e acesso manual -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="56dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-black"
+                android:letterSpacing="-0.02"
+                android:text="Configurar pelo celular"
+                android:textColor="@color/brand_ivory"
+                android:textSize="36sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:lineSpacingExtra="4dp"
+                android:text="Aponte a câmera do celular para o QR Code ao lado. A conexão é automática."
+                android:textColor="#CCF7F5EA"
+                android:textSize="15sp" />
+
+            <!-- PIN em destaque -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="28dp"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.08"
+                android:text="CÓDIGO PIN"
+                android:textColor="#90F7F5EA"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/pinTextView"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:fontFamily="sans-serif-black"
+                android:letterSpacing="0.16"
+                android:text="000 000"
+                android:textColor="@color/brand_lime"
+                android:textSize="46sp" />
+
+            <!-- Acesso manual pelo navegador -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="22dp"
+                android:layout_marginBottom="16dp"
+                android:background="#20F7F5EA" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Acesso manual pelo navegador"
+                android:textColor="#88F7F5EA"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/urlTextView"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="http://..."
+                android:textColor="@color/brand_ivory"
+                android:textSize="17sp" />
+
+            <TextView
+                android:id="@+id/serverStatusView"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="Aguardando conexão..."
+                android:textColor="#9AF7F5EA"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Coluna Direita: QR Code limpo com bordas arredondadas -->
+        <FrameLayout
+            android:id="@+id/qrCardFrame"
+            android:layout_width="272dp"
+            android:layout_height="272dp"
+            android:background="#FFF7F5EA"
+            android:padding="14dp">
+
+            <ImageView
+                android:id="@+id/qrImageView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="fitCenter"
+                android:importantForAccessibility="no" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- Estado CONECTADO: sem card e sem fundo, apenas animacao de check + mensagem -->
+    <LinearLayout
+        android:id="@+id/connectedStateContainer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/connectedCheckIcon"
+            android:layout_width="86dp"
+            android:layout_height="86dp"
+            android:src="@drawable/ic_check_circle_lime"
+            android:importantForAccessibility="no" />
+
+        <TextView
+            android:id="@+id/connectedTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:fontFamily="sans-serif-black"
+            android:letterSpacing="-0.02"
+            android:text="Conectado"
+            android:textColor="@color/brand_ivory"
+            android:textSize="34sp" />
+
+        <TextView
+            android:id="@+id/connectedSubtitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Painel liberado no celular · voltando ao início..."
+            android:textColor="#B8F7F5EA"
+            android:textSize="14.5sp" />
+    </LinearLayout>
+</FrameLayout>

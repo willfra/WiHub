@@ -1,0 +1,36 @@
+# WiHub v1.16.0 Baseline Profile (AGP 8.5.2 HRF class rules)
+# Startup & application lifecycle
+Lcom/wihub/tv/WiHubApplication;
+Lcom/wihub/tv/MainActivity;
+Lcom/wihub/tv/ui/WiHubBaseActivity;
+
+# Core activities
+Lcom/wihub/tv/ui/CatalogActivity;
+Lcom/wihub/tv/ui/MediaDetailActivity;
+Lcom/wihub/tv/ui/SearchActivity;
+Lcom/wihub/tv/ui/UserAreaActivity;
+Lcom/wihub/tv/ui/LiveGuideActivity;
+Lcom/wihub/tv/player/PlayerActivity;
+
+# UI, scroll & inline playback hot paths
+Lcom/wihub/tv/ui/InlineTrailerController;
+Lcom/wihub/tv/ui/ExpandablePosterCardLayout;
+Lcom/wihub/tv/ui/FadingEdgeRecyclerView;
+Lcom/wihub/tv/ui/FeatheredHeroImageView;
+Lcom/wihub/tv/ui/FluentBackdrop;
+Lcom/wihub/tv/ui/ImageUrlOptimizer;
+Lcom/wihub/tv/ui/SidebarAnimator;
+Lcom/wihub/tv/ui/HomeScrollView;
+
+# Networking, cache & repositories
+Lcom/wihub/tv/network/NetworkModule;
+Lcom/wihub/tv/player/TrailerCache;
+Lcom/wihub/tv/data/WatchProgressDatabase;
+Lcom/wihub/tv/data/WiHubConfigStore;
+Lcom/wihub/tv/catalog/CatalogCacheManager;
+Lcom/wihub/tv/catalog/CatalogAggregator;
+Lcom/wihub/tv/catalog/StremioAddonClient;
+Lcom/wihub/tv/catalog/TrailerRepository;
+Lcom/wihub/tv/iptv/IptvDatabase;
+Lcom/wihub/tv/iptv/IptvRepository;
+Lcom/wihub/tv/iptv/XmltvEpgParser;

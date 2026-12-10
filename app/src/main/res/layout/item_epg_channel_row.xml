@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="62dp"
+    android:layout_marginBottom="4dp"
+    android:background="@drawable/epg_row_bg"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <!-- Coluna fixa do canal: logo bem destacada + nome (sem badge AO VIVO) -->
+    <LinearLayout
+        android:layout_width="184dp"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="10dp">
+
+        <ImageView
+            android:id="@+id/epgChannelLogo"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_tv"
+            android:importantForAccessibility="no" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/epgChannelName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:singleLine="true"
+                android:textColor="@color/brand_ivory"
+                android:textSize="12.5sp" />
+
+            <TextView
+                android:id="@+id/epgChannelGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:textColor="@color/text_muted"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/epgFavIcon"
+            android:layout_width="13dp"
+            android:layout_height="13dp"
+            android:layout_marginStart="4dp"
+            android:src="@drawable/ic_player_star_filled"
+            android:visibility="gone"
+            android:importantForAccessibility="no" />
+    </LinearLayout>
+
+    <!-- Divisor vertical da grade -->
+    <View
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:background="#20F7F5EA" />
+
+    <!-- Linha do tempo com blocos proporcionais de programacao (agora + proximos) -->
+    <com.wihub.tv.ui.EpgTimelineRowView
+        android:id="@+id/epgTimelineRow"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1" />
+</LinearLayout>

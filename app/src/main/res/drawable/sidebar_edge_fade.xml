@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Mascara lateral esquerda sob a sidebar: esvanece os cards que passam por baixo ao rolar -->
+    <gradient
+        android:angle="0"
+        android:startColor="#F5040908"
+        android:centerColor="#DE040908"
+        android:endColor="#00040908"
+        android:centerX="0.62" />
+</shape>

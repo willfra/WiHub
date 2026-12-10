@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.wihub.tv.ui.ExpandablePosterCardLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="140dp"
+    android:layout_height="208dp"
+    android:layout_marginEnd="6dp"
+    android:background="@color/brand_petrol"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="@drawable/poster_focus_neon">
+
+    <!-- Container leve onde a TextureView unica compartilhada roda o trailer em foco -->
+    <FrameLayout
+        android:id="@+id/posterTrailerHost"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0"
+        android:visibility="gone" />
+
+    <!-- Poster vertical 2:3 reto (0dp arredondamento, estilo Netflix) sobre o host oculto ate o 1o frame pronto -->
+    <ImageView
+        android:id="@+id/posterImage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:importantForAccessibility="no" />
+
+    <!-- Tags discretas no topo esquerdo: Ranking (#1..) + Favoritado + Assistir depois -->
+    <LinearLayout
+        android:id="@+id/posterBadgesStartGroup"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/posterRankBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/poster_badge_bg"
+            android:fontFamily="sans-serif-black"
+            android:paddingStart="6dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="2dp"
+            android:textColor="@color/brand_lime"
+            android:textSize="10.5sp"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/posterFavBadge"
+            android:layout_width="21dp"
+            android:layout_height="21dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/poster_badge_bg"
+            android:importantForAccessibility="no"
+            android:padding="4dp"
+            android:src="@drawable/ic_nav_favorite_filled"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/posterLaterBadge"
+            android:layout_width="21dp"
+            android:layout_height="21dp"
+            android:background="@drawable/poster_badge_bg"
+            android:importantForAccessibility="no"
+            android:padding="4dp"
+            android:src="@drawable/ic_nav_watch_later_filled"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Badge discreto de Nota IMDb (ex.: ★ 8,4) -->
+    <TextView
+        android:id="@+id/posterImdbBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="6dp"
+        android:background="@drawable/poster_badge_bg"
+        android:fontFamily="sans-serif-medium"
+        android:paddingStart="5dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="5dp"
+        android:paddingBottom="2dp"
+        android:textColor="@color/brand_ivory"
+        android:textSize="10sp"
+        android:visibility="gone" />
+
+    <!-- Badge de Estreia futura (ex.: 18/12, EM 9 DIAS) ou recem-estreado (ESTREOU!) -->
+    <TextView
+        android:id="@+id/posterReleaseBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="6dp"
+        android:background="@drawable/poster_upcoming_badge_bg"
+        android:fontFamily="sans-serif-black"
+        android:maxLines="1"
+        android:paddingStart="6dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="6dp"
+        android:paddingBottom="2dp"
+        android:textColor="@color/brand_lime"
+        android:textSize="9.5sp"
+        android:visibility="gone" />
+
+    <!-- Gradiente sutil apenas na base para fallback de titulo -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="68dp"
+        android:layout_gravity="bottom"
+        android:background="@drawable/card_bottom_gradient" />
+
+    <TextView
+        android:id="@+id/posterTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
+        android:maxLines="2"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="7dp"
+        android:shadowColor="#CC000000"
+        android:shadowDy="1"
+        android:shadowRadius="3"
+        android:textColor="@color/brand_ivory"
+        android:textSize="11.5sp" />
+</com.wihub.tv.ui.ExpandablePosterCardLayout>

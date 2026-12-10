@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Escuro profundo com nuance verde-petroleo deixando o blur hiper-saturado brilhar por tras -->
+    <gradient
+        android:angle="270"
+        android:startColor="#D8040A09"
+        android:centerColor="#E6030807"
+        android:endColor="#F4020605"
+        android:centerY="0.48" />
+</shape>

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/mediaActionsRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:elevation="36dp"
+    android:visibility="gone">
+
+    <com.wihub.tv.ui.SpotlightScrimView
+        android:id="@+id/mediaActionsScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <com.wihub.tv.ui.FluentPopoverView
+        android:id="@+id/mediaActionsPopover"
+        android:layout_width="310dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:elevation="24dp"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/mediaActionsTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="12dp"
+            android:layout_marginBottom="8dp"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:singleLine="true"
+            android:textColor="#B8F7F5EA"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/optMediaAction1"
+            style="@style/WiHubModalOption"
+            android:layout_marginBottom="2dp"
+            android:text="Favoritar" />
+
+        <TextView
+            android:id="@+id/optMediaAction2"
+            style="@style/WiHubModalOption"
+            android:layout_marginBottom="2dp"
+            android:text="Assistir depois" />
+
+        <TextView
+            android:id="@+id/optMediaAction3"
+            style="@style/WiHubModalOption"
+            android:text="Mais informações" />
+    </com.wihub.tv.ui.FluentPopoverView>
+</FrameLayout>

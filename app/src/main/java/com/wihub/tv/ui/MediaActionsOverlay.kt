@@ -1,0 +1,276 @@
+package com.wihub.tv.ui
+
+import android.app.Activity
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import com.wihub.tv.R
+import com.wihub.tv.catalog.MediaItemSummary
+import com.wihub.tv.data.WatchProgressDatabase
+import com.wihub.tv.data.WatchProgressItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Reusable global Acrylic Popover for long-pressing any Movie/Series poster
+ * (Favoritar / Assistir depois / Mais informações) or Continue Watching card
+ * (Retirar de Continuar assistindo / Mais informações).
+ */
+class MediaActionsOverlay(
+    private val activity: Activity,
+    private val hostRoot: FrameLayout,
+    private val watchDb: WatchProgressDatabase,
+    private val onLibraryChanged: () -> Unit = {}
+) {
+    private val container: View = LayoutInflater.from(activity)
+        .inflate(R.layout.view_media_actions_modal, hostRoot, false)
+    private val scrim: View = container.findViewById(R.id.mediaActionsScrim)
+    private val popover: View = container.findViewById(R.id.mediaActionsPopover)
+    private val titleView: TextView = container.findViewById(R.id.mediaActionsTitle)
+    private val opt1: TextView = container.findViewById(R.id.optMediaAction1)
+    private val opt2: TextView = container.findViewById(R.id.optMediaAction2)
+    private val opt3: TextView = container.findViewById(R.id.optMediaAction3)
+
+    private var anchorView: View? = null
+
+    init {
+        hostRoot.addView(container)
+        scrim.setOnClickListener { dismiss() }
+        listOf(opt1, opt2, opt3).forEach { FocusAnimator.attach(it, 1.03f) }
+    }
+
+    val isVisible: Boolean
+        get() = popover.visibility == View.VISIBLE
+
+    /** Traps directional D-Pad focus strictly inside this popover while open; BACK closes it. */
+    fun handleKeyEvent(event: KeyEvent): Boolean {
+        if (!isVisible) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_BACK) {
+            dismiss()
+            return true
+        }
+        return FocusAnimator.trapFocusInside(popover, activity.currentFocus, event)
+    }
+
+    fun showForMedia(item: MediaItemSummary, anchor: View) {
+        anchorView = anchor
+        titleView.text = item.name
+
+        val isFav = WatchProgressDatabase.isFavoriteCached(item.id)
+        val isLater = WatchProgressDatabase.isWatchLaterCached(item.id)
+
+        opt1.visibility = View.VISIBLE
+        opt1.text = if (isFav) "Remover dos favoritos" else "Favoritar"
+        opt1.setTextColor(
+            ContextCompat.getColor(activity, if (isFav) R.color.brand_lime else R.color.brand_ivory)
+        )
+        opt1.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            if (isFav) R.drawable.ic_nav_favorite_filled else R.drawable.ic_nav_favorite,
+            0, 0, 0
+        )
+        opt1.setOnClickListener {
+            val added = watchDb.toggleLibraryCached(WatchProgressDatabase.LIST_FAVORITE, item)
+            Toast.makeText(
+                activity,
+                if (added) "${item.name} adicionado aos Favoritos" else "${item.name} removido dos Favoritos",
+                Toast.LENGTH_SHORT
+            ).show()
+            dismiss()
+            onLibraryChanged()
+        }
+
+        val isUpcoming = item.isUpcoming()
+        opt2.visibility = View.VISIBLE
+        opt2.text = when {
+            isLater && isUpcoming -> "Remover lembrete de estreia"
+            isLater -> "Remover de Assistir depois"
+            isUpcoming -> "Lembrar na estreia"
+            else -> "Assistir depois"
+        }
+        opt2.setTextColor(
+            ContextCompat.getColor(activity, if (isLater) R.color.brand_lime else R.color.brand_ivory)
+        )
+        opt2.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            if (isLater) R.drawable.ic_nav_watch_later_filled else R.drawable.ic_nav_watch_later,
+            0, 0, 0
+        )
+        opt2.setOnClickListener {
+            val added = watchDb.toggleLibraryCached(WatchProgressDatabase.LIST_WATCH_LATER, item)
+            Toast.makeText(
+                activity,
+                when {
+                    added && isUpcoming -> "${item.name} salvo! Vamos destacar quando estrear"
+                    added -> "${item.name} salvo em Assistir depois"
+                    isUpcoming -> "Lembrete de ${item.name} removido"
+                    else -> "${item.name} removido de Assistir depois"
+                },
+                Toast.LENGTH_SHORT
+            ).show()
+            dismiss()
+            onLibraryChanged()
+        }
+
+        opt3.visibility = View.VISIBLE
+        opt3.text = "Mais informações"
+        opt3.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
+        opt3.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_nav_movies, 0, 0, 0)
+        opt3.setOnClickListener {
+            dismiss(restoreFocus = false)
+            MediaDetailActivity.launch(activity, item)
+        }
+
+        positionAndShow(anchor, estimatedHeightDp = 186f)
+    }
+
+    fun showForContinueWatching(
+        item: WatchProgressItem,
+        anchor: View,
+        removeLabel: String = "Retirar de Continuar assistindo",
+        deleteFromHistory: Boolean = false,
+        onRemoved: () -> Unit
+    ) {
+        anchorView = anchor
+        titleView.text = item.title
+
+        opt1.visibility = View.VISIBLE
+        opt1.text = removeLabel
+        opt1.setTextColor(0xFFFF9A9A.toInt())
+        opt1.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_app_uninstall, 0, 0, 0)
+        opt1.setOnClickListener {
+            WatchProgressDatabase.ioScope.launch {
+                if (deleteFromHistory) {
+                    watchDb.remove(item.contentId)
+                } else {
+                    watchDb.hideFromContinueWatching(item.contentId)
+                }
+                withContext(Dispatchers.Main) {
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        Toast.makeText(
+                            activity,
+                            if (deleteFromHistory) "${item.title} removido do histórico"
+                            else "${item.title} retirado de Continuar assistindo",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        onRemoved()
+                    }
+                }
+            }
+            dismiss(restoreFocus = false)
+        }
+
+        opt2.visibility = View.VISIBLE
+        opt2.text = "Mais informações"
+        opt2.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
+        opt2.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_nav_movies, 0, 0, 0)
+        opt2.setOnClickListener {
+            dismiss(restoreFocus = false)
+            MediaDetailActivity.launch(activity, item.toMediaSummary())
+        }
+
+        opt3.visibility = View.GONE
+
+        positionAndShow(anchor, estimatedHeightDp = 140f)
+    }
+
+    fun showForSmartConsole(
+        title: String,
+        currentPortLabel: String,
+        canCyclePort: Boolean,
+        canOpenInput: Boolean,
+        anchor: View,
+        onCyclePort: () -> Unit,
+        onOpenInputNow: () -> Unit,
+        onForget: () -> Unit
+    ) {
+        anchorView = anchor
+        titleView.text = title
+
+        if (canCyclePort) {
+            opt1.visibility = View.VISIBLE
+            opt1.text = "Trocar porta HDMI ($currentPortLabel)"
+            opt1.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
+            opt1.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_nav_inputs, 0, 0, 0)
+            opt1.setOnClickListener {
+                dismiss(restoreFocus = true)
+                onCyclePort()
+            }
+        } else {
+            opt1.visibility = View.GONE
+        }
+
+        if (canOpenInput) {
+            opt2.visibility = View.VISIBLE
+            opt2.text = "Abrir entrada HDMI agora"
+            opt2.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
+            opt2.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_nav_tv, 0, 0, 0)
+            opt2.setOnClickListener {
+                dismiss(restoreFocus = false)
+                onOpenInputNow()
+            }
+        } else {
+            opt2.visibility = View.GONE
+        }
+
+        opt3.visibility = View.VISIBLE
+        opt3.text = "Esquecer dispositivo"
+        opt3.setTextColor(0xFFFF9A9A.toInt())
+        opt3.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_app_uninstall, 0, 0, 0)
+        opt3.setOnClickListener {
+            dismiss(restoreFocus = false)
+            onForget()
+        }
+
+        val visibleCount = listOf(opt1, opt2, opt3).count { it.visibility == View.VISIBLE }
+        positionAndShow(anchor, estimatedHeightDp = 56f + visibleCount * 46f)
+        listOf(opt1, opt2, opt3).firstOrNull { it.visibility == View.VISIBLE }?.requestFocus()
+    }
+
+    private fun positionAndShow(anchor: View, estimatedHeightDp: Float) {
+        val density = activity.resources.displayMetrics.density
+        val popW = (310f * density).toInt()
+        val popH = (estimatedHeightDp * density).toInt()
+        val margin = (24f * density).toInt()
+
+        val anchorLoc = IntArray(2)
+        anchor.getLocationInWindow(anchorLoc)
+        val rootW = hostRoot.width.coerceAtLeast(popW + margin * 2)
+        val rootH = hostRoot.height.coerceAtLeast(popH + margin * 2)
+
+        val desiredLeft = (anchorLoc[0] + anchor.width / 2 - popW / 2)
+            .coerceIn(margin, (rootW - popW - margin).coerceAtLeast(margin))
+        val aboveTop = anchorLoc[1] - popH - (12f * density).toInt()
+        val desiredTop = if (aboveTop >= margin) {
+            aboveTop
+        } else {
+            (anchorLoc[1] + anchor.height + (10f * density).toInt())
+                .coerceIn(margin, (rootH - popH - margin).coerceAtLeast(margin))
+        }
+
+        val lp = popover.layoutParams as FrameLayout.LayoutParams
+        lp.leftMargin = desiredLeft
+        lp.topMargin = desiredTop
+        popover.layoutParams = lp
+
+        // Capture live blur BEFORE revealing container
+        container.visibility = View.VISIBLE
+        FocusAnimator.showPopoverElastic(popover, scrim, anchor)
+        opt1.requestFocus()
+    }
+
+    fun dismiss(restoreFocus: Boolean = true): Boolean {
+        if (!isVisible) return false
+        val anchor = anchorView
+        FocusAnimator.hidePopover(popover, scrim, anchor) {
+            container.visibility = View.GONE
+        }
+        if (restoreFocus) {
+            anchor?.takeIf { it.isAttachedToWindow && it.isShown }?.requestFocus()
+        }
+        return true
+    }
+}

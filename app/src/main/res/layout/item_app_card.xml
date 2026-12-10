@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="156dp"
+    android:layout_height="84dp"
+    android:layout_marginEnd="12dp"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="@drawable/app_card_focus_ring">
+
+    <!-- Fundo para banner nativo -->
+    <ImageView
+        android:id="@+id/appBanner"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:background="@drawable/glass_card_bg"
+        android:importantForAccessibility="no" />
+
+    <!-- Fallback elegante quando app nao tem banner TV (icone + nome) -->
+    <LinearLayout
+        android:id="@+id/appIconFallback"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/glass_card_bg"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="12dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/appIcon"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:importantForAccessibility="no" />
+
+        <TextView
+            android:id="@+id/appLabel"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="2"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- Indicador de modo Reordenar (visivel apenas ao mover o app) -->
+    <FrameLayout
+        android:id="@+id/appReorderOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#660A1114"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:background="@drawable/liquid_glass_popover_bg"
+            android:fontFamily="sans-serif-medium"
+            android:paddingStart="10dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="4dp"
+            android:text="◀  Mover  ▶"
+            android:textColor="@color/brand_lime"
+            android:textSize="11.5sp" />
+    </FrameLayout>
+</FrameLayout>

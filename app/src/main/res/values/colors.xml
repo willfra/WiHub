@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Paleta Oficial WiHub -->
+    <color name="brand_petrol">#FF102927</color>
+    <color name="brand_petrol_dark">#FF081413</color>
+    <color name="brand_petrol_surface">#E6102927</color>
+    <color name="brand_lime">#FFDDF477</color>
+    <color name="brand_lime_glow">#66DDF477</color>
+    <color name="brand_ivory">#FFF7F5EA</color>
+
+    <!-- Tokens de UI -->
+    <color name="bg_deep">#FF081413</color>
+    <color name="bg_surface">#DC102927</color>
+    <color name="text_primary">#FFF7F5EA</color>
+    <color name="text_secondary">#C2F7F5EA</color>
+    <color name="text_muted">#7DF7F5EA</color>
+    <color name="accent_blue">#FFDDF477</color>
+    <color name="accent_indigo">#FF1D4D49</color>
+    <color name="live_red">#FFE53935</color>
+    <color name="wifi_green">#FFDDF477</color>
+    <color name="star_gold">#FFDDF477</color>
+    <color name="progress_track">#44000000</color>
+    <color name="progress_fill">#FFDDF477</color>
+</resources>

@@ -1,0 +1,558 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/searchRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_deep">
+
+    <!-- Mesmo fundo Fluent Acrylic da pagina de stream -->
+    <ImageView
+        android:id="@+id/searchFluentBlurView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:importantForAccessibility="no" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/fluent_acrylic_scrim" />
+
+    <!-- Conteudo principal (empurrado suavemente para a direita quando a sidebar expande) -->
+    <LinearLayout
+        android:id="@+id/searchContentContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="82dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="32dp"
+        android:paddingBottom="18dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <!-- Barra de busca larga estilo Apple/Netflix com botao de microfone destacado a esquerda -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
+            android:layout_marginBottom="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:clipChildren="false"
+            android:clipToPadding="false">
+
+            <ImageButton
+                android:id="@+id/btnVoiceSearch"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="12dp"
+                android:background="@drawable/voice_btn_bg"
+                android:contentDescription="Buscar por voz"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_nav_mic" />
+
+            <LinearLayout
+                android:id="@+id/searchBoxWrapper"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="@drawable/search_input_bg"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="20dp"
+                android:paddingEnd="14dp">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:src="@drawable/ic_nav_search"
+                    android:importantForAccessibility="no" />
+
+                <EditText
+                    android:id="@+id/searchInput"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:background="@android:color/transparent"
+                    android:hint="Buscar filmes, séries, canais ao vivo ou apps..."
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"
+                    android:singleLine="true"
+                    android:textColor="@color/brand_ivory"
+                    android:textColorHint="#80F7F5EA"
+                    android:textSize="15sp" />
+
+                <ImageButton
+                    android:id="@+id/btnClearSearch"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/glass_circle_btn_bg"
+                    android:contentDescription="Limpar busca"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:padding="7dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_close_x"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnRunSearch"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginStart="12dp"
+                android:background="@drawable/hero_primary_pill_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:text="Buscar"
+                android:textColor="@color/brand_petrol"
+                android:textSize="13.5sp" />
+        </LinearLayout>
+
+        <!-- Historico de pesquisas recentes + botao discreto de limpar -->
+        <LinearLayout
+            android:id="@+id/searchHistorySection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
+            android:layout_marginBottom="4dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Pesquisas recentes"
+                    android:textColor="#9AF7F5EA"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnClearHistory"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:background="@drawable/sidebar_item_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:gravity="center"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="Limpar histórico"
+                    android:textColor="#88F7F5EA"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+
+            <com.wihub.tv.ui.FadingEdgeRecyclerView
+                android:id="@+id/searchHistoryRecycler"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:overScrollMode="never"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp" />
+        </LinearLayout>
+
+        <!-- Sugestoes rapidas em 1 clique (sem fundo de card) -->
+        <com.wihub.tv.ui.FadingEdgeRecyclerView
+            android:id="@+id/searchSuggestionsRecycler"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginStart="10dp"
+            android:layout_marginBottom="6dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:overScrollMode="never"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp" />
+
+        <TextView
+            android:id="@+id/searchStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:layout_marginBottom="6dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="12.5sp"
+            android:visibility="gone" />
+
+        <!-- Area rolavel de resultados -->
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingBottom="24dp"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <TextView
+                    android:id="@+id/searchMediaHeader"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_marginBottom="0dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Em alta agora"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="16sp"
+                    android:visibility="gone" />
+
+                <com.wihub.tv.ui.FadingEdgeRecyclerView
+                    android:id="@+id/searchMediaRecycler"
+                    android:layout_width="match_parent"
+                    android:layout_height="236dp"
+                    android:layout_marginBottom="10dp"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:overScrollMode="never"
+                    android:paddingStart="16dp"
+                    android:paddingTop="14dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="14dp"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/searchLiveHeader"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_marginBottom="0dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Canais de TV ao vivo"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="16sp"
+                    android:visibility="gone" />
+
+                <com.wihub.tv.ui.FadingEdgeRecyclerView
+                    android:id="@+id/searchLiveRecycler"
+                    android:layout_width="match_parent"
+                    android:layout_height="104dp"
+                    android:layout_marginBottom="10dp"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:overScrollMode="never"
+                    android:paddingStart="16dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="10dp"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/searchAppsHeader"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:layout_marginBottom="0dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Apps instalados"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="16sp"
+                    android:visibility="gone" />
+
+                <com.wihub.tv.ui.FadingEdgeRecyclerView
+                    android:id="@+id/searchAppsRecycler"
+                    android:layout_width="match_parent"
+                    android:layout_height="120dp"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:overScrollMode="never"
+                    android:paddingStart="16dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="10dp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </ScrollView>
+    </LinearLayout>
+
+    <!-- SIDEBAR TRANSPARENTE DO WIHUB (centralizada + aba Buscar em Lima + Usuario fixo no rodape) -->
+    <FrameLayout
+        android:id="@+id/searchSidebar"
+        android:layout_width="76dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="@android:color/transparent"
+        android:paddingStart="16dp"
+        android:paddingEnd="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/searchSideSearch"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/sidebar_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_nav_search"
+                    app:tint="@color/brand_lime"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/searchSideLabelSearch"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:alpha="0"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:text="Buscar"
+                    android:textColor="@color/brand_lime"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/searchSideHome"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/sidebar_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_nav_home"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/searchSideLabelHome"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:alpha="0"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:text="Início"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/searchSideMovies"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/sidebar_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_nav_movies"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/searchSideLabelMovies"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:alpha="0"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:text="Filmes"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/searchSideSeries"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="6dp"
+                android:background="@drawable/sidebar_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_nav_series"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/searchSideLabelSeries"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:alpha="0"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:text="Séries"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/searchSideLive"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:background="@drawable/sidebar_item_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:focusableInTouchMode="false"
+                android:gravity="center_vertical"
+                android:nextFocusDown="@id/searchSideProfile"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_nav_tv"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/searchSideLabelLive"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:alpha="0"
+                    android:fontFamily="sans-serif-medium"
+                    android:singleLine="true"
+                    android:text="TV ao vivo"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/searchSideProfile"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_gravity="bottom|start"
+            android:layout_marginBottom="20dp"
+            android:background="@drawable/sidebar_item_bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:gravity="center_vertical"
+            android:nextFocusUp="@id/searchSideLive"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingEnd="12dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:src="@drawable/ic_nav_user"
+                android:importantForAccessibility="no" />
+
+            <TextView
+                android:id="@+id/searchSideLabelProfile"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:alpha="0"
+                android:fontFamily="sans-serif-medium"
+                android:singleLine="true"
+                android:text="Minha área"
+                android:textColor="@color/brand_ivory"
+                android:textSize="14sp"
+                android:visibility="gone" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- LOGO W PERSISTENTE -->
+    <LinearLayout
+        android:id="@+id/searchBrandLogo"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="24dp"
+        android:layout_marginTop="20dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <ImageView
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:adjustViewBounds="true"
+            android:src="@drawable/logo_wihub_mark_inline"
+            android:contentDescription="@string/app_name" />
+
+        <ImageView
+            android:id="@+id/searchBrandWordmark"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:layout_marginStart="8dp"
+            android:adjustViewBounds="true"
+            android:alpha="0"
+            android:src="@drawable/logo_wihub_text"
+            android:visibility="gone"
+            android:importantForAccessibility="no" />
+    </LinearLayout>
+</FrameLayout>

@@ -1,0 +1,994 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF000000"
+    android:keepScreenOn="true">
+
+    <!-- Media3 ExoPlayer surface (so fica visivel apos o video carregar!) -->
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/playerView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0"
+        app:resize_mode="fit"
+        app:surface_type="surface_view"
+        app:use_controller="false" />
+
+    <!-- =============================================================== -->
+    <!-- TELA DE CARREGAMENTO CINEMATOGRAFICA (Capa full + Logo pulsando) -->
+    <!-- =============================================================== -->
+    <FrameLayout
+        android:id="@+id/loadingSplashLayer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#FF040908"
+        android:visibility="gone">
+
+        <!-- Capa do filme/serie ao fundo total -->
+        <ImageView
+            android:id="@+id/loadingBackdrop"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:importantForAccessibility="no" />
+
+        <!-- Escurecimento cinematografico elegante -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#A6030706" />
+
+        <!-- Centro: Logo pulsando + Qualidade / Dublado-Legendado abaixo -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingStart="48dp"
+            android:paddingEnd="48dp">
+
+            <FrameLayout
+                android:id="@+id/loadingPulseContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:padding="12dp">
+
+                <ImageView
+                    android:id="@+id/loadingLogo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:adjustViewBounds="true"
+                    android:maxWidth="440dp"
+                    android:maxHeight="120dp"
+                    android:scaleType="fitCenter"
+                    android:visibility="gone"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:id="@+id/loadingTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-black"
+                    android:gravity="center"
+                    android:maxWidth="700dp"
+                    android:maxLines="2"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="44sp" />
+            </FrameLayout>
+
+            <!-- Qualidade + Dublado/Legendado abaixo da logo -->
+            <TextView
+                android:id="@+id/loadingQualityInfo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.08"
+                android:text="1080p  •  Dublado"
+                android:textColor="@color/brand_lime"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <!-- Log discreto na parte inferior centralizada (mostra troca automatica de fonte) -->
+        <TextView
+            android:id="@+id/loadingStatusLog"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="34dp"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxWidth="760dp"
+            android:singleLine="true"
+            android:text="Preparando reprodução..."
+            android:textColor="#A8F7F5EA"
+            android:textSize="12sp" />
+    </FrameLayout>
+
+    <!-- Spinner sutil apenas para re-buffering durante a reproducao -->
+    <ProgressBar
+        android:id="@+id/bufferingSpinner"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:layout_gravity="center"
+        android:indeterminate="true"
+        android:indeterminateTint="@color/brand_lime"
+        android:visibility="gone" />
+
+    <!-- Botao persistente ACIMA do player no modo Trailer (nunca desaparece mesmo quando o OSD some!) -->
+    <TextView
+        android:id="@+id/btnTrailerWatchPersistent"
+        android:layout_width="wrap_content"
+        android:layout_height="44dp"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="40dp"
+        android:layout_marginBottom="132dp"
+        android:background="@drawable/hero_primary_btn_bg"
+        android:clickable="true"
+        android:drawableStart="@drawable/ic_play_dark"
+        android:drawablePadding="8dp"
+        android:elevation="16dp"
+        android:focusable="true"
+        android:focusableInTouchMode="false"
+        android:fontFamily="sans-serif-medium"
+        android:gravity="center_vertical"
+        android:nextFocusDown="@id/timelineScrubContainer"
+        android:paddingStart="20dp"
+        android:paddingEnd="22dp"
+        android:singleLine="true"
+        android:text="Assistir"
+        android:textColor="@color/brand_petrol"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <!-- =============================================================== -->
+    <!-- OSD ESTILO YOUTUBE / NETFLIX (sem fundo verde, sem emojis!)     -->
+    <!-- =============================================================== -->
+    <FrameLayout
+        android:id="@+id/osdOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <!-- Topo com gradiente suave -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top"
+            android:background="@drawable/player_top_gradient"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="40dp"
+            android:paddingTop="28dp"
+            android:paddingEnd="40dp"
+            android:paddingBottom="34dp">
+
+            <ImageView
+                android:id="@+id/osdChannelLogo"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="14dp"
+                android:scaleType="fitCenter"
+                android:visibility="gone"
+                android:importantForAccessibility="no" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/osdTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif-medium"
+                        android:singleLine="true"
+                        android:textColor="@color/brand_ivory"
+                        android:textSize="22sp" />
+
+                    <TextView
+                        android:id="@+id/osdLiveBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:background="@drawable/badge_live_bg"
+                        android:fontFamily="sans-serif-medium"
+                        android:paddingStart="7dp"
+                        android:paddingTop="2dp"
+                        android:paddingEnd="7dp"
+                        android:paddingBottom="2dp"
+                        android:text="@string/badge_live"
+                        android:textColor="@color/brand_ivory"
+                        android:textSize="10sp"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/osdQualityBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:background="#26FFFFFF"
+                        android:fontFamily="sans-serif-medium"
+                        android:paddingStart="8dp"
+                        android:paddingTop="2dp"
+                        android:paddingEnd="8dp"
+                        android:paddingBottom="2dp"
+                        android:textColor="@color/brand_lime"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/osdSubtitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Base estilo YouTube / Netflix: timeline interativa Lima + controles limpos -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="@drawable/player_bottom_gradient"
+            android:orientation="vertical"
+            android:paddingStart="40dp"
+            android:paddingTop="32dp"
+            android:paddingEnd="40dp"
+            android:paddingBottom="28dp"
+            android:clipChildren="false"
+            android:clipToPadding="false">
+
+            <!-- Preview flutuante acima da barra de tempo ao mover o cursor -->
+            <FrameLayout
+                android:id="@+id/scrubPreviewTrack"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="56dp"
+                android:layout_marginEnd="56dp"
+                android:layout_marginBottom="6dp"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <LinearLayout
+                    android:id="@+id/scrubPreviewBox"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingStart="6dp"
+                    android:paddingTop="2dp"
+                    android:paddingEnd="6dp"
+                    android:paddingBottom="2dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/scrubPreviewTime"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:shadowColor="#B0000000"
+                        android:shadowDy="1"
+                        android:shadowRadius="4"
+                        android:text="00:00"
+                        android:textColor="@color/brand_lime"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/scrubPreviewDelta"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:shadowColor="#B0000000"
+                        android:shadowDy="1"
+                        android:shadowRadius="4"
+                        android:text="+00:10"
+                        android:textColor="#D8F7F5EA"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <!-- Barra de tempo Lima #DDF477 focavel com DPAD UP + mover tempo LEFT/RIGHT -->
+            <LinearLayout
+                android:id="@+id/timelineRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/osdTimeCurrent"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="00:00"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="12.5sp" />
+
+                <FrameLayout
+                    android:id="@+id/timelineScrubContainer"
+                    android:layout_width="0dp"
+                    android:layout_height="28dp"
+                    android:layout_marginStart="14dp"
+                    android:layout_marginEnd="14dp"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:nextFocusDown="@id/btnOsdPlayPause">
+
+                    <ProgressBar
+                        android:id="@+id/osdProgress"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="match_parent"
+                        android:layout_height="4dp"
+                        android:layout_gravity="center_vertical"
+                        android:max="1000"
+                        android:progress="0"
+                        android:progressDrawable="@drawable/progress_live" />
+
+                    <View
+                        android:id="@+id/osdScrubThumb"
+                        android:layout_width="14dp"
+                        android:layout_height="14dp"
+                        android:layout_gravity="center_vertical|start"
+                        android:background="@drawable/scrub_thumb_lime"
+                        android:visibility="invisible" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/osdTimeTotal"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="00:00"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+
+            <!-- Controles arredondados padronizados com a Sidebar -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <!-- Controles VOD (limpo: apenas Play/Pause; tempo controlado na barra acima) -->
+                <LinearLayout
+                    android:id="@+id/vodControlsGroup"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:clipChildren="false"
+                    android:clipToPadding="false">
+
+                    <ImageButton
+                        android:id="@+id/btnOsdPlayPause"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="@drawable/glass_circle_btn_bg"
+                        android:contentDescription="Pausar ou continuar"
+                        android:focusable="true"
+                        android:focusableInTouchMode="false"
+                        android:nextFocusUp="@id/timelineScrubContainer"
+                        android:padding="11dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_player_pause" />
+                </LinearLayout>
+
+                <!-- Controles TV ao Vivo -->
+                <LinearLayout
+                    android:id="@+id/liveControlsGroup"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone"
+                    android:clipChildren="false"
+                    android:clipToPadding="false">
+
+                    <ImageButton
+                        android:id="@+id/btnOsdPrev"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/glass_circle_btn_bg"
+                        android:contentDescription="Canal anterior"
+                        android:focusable="true"
+                        android:focusableInTouchMode="false"
+                        android:padding="10dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_player_prev" />
+
+                    <ImageButton
+                        android:id="@+id/btnOsdNext"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/glass_circle_btn_bg"
+                        android:contentDescription="Próximo canal"
+                        android:focusable="true"
+                        android:focusableInTouchMode="false"
+                        android:padding="10dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_player_next" />
+
+                    <ImageButton
+                        android:id="@+id/btnOsdFav"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        android:layout_marginEnd="12dp"
+                        android:background="@drawable/glass_circle_btn_bg"
+                        android:contentDescription="Favoritar canal"
+                        android:focusable="true"
+                        android:focusableInTouchMode="false"
+                        android:padding="10dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_player_star" />
+
+                    <TextView
+                        android:id="@+id/btnOsdGuide"
+                        style="@style/WiHubTopTab"
+                        android:layout_height="40dp"
+                        android:drawableStart="@drawable/ic_nav_tv"
+                        android:text="Guia de TV" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <!-- Acoes secundarias VOD: Audio/Legendas + trocar fonte direto do player -->
+                <TextView
+                    android:id="@+id/btnOsdAudioSubs"
+                    style="@style/WiHubTopTab"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="10dp"
+                    android:drawableStart="@drawable/ic_player_subtitles"
+                    android:drawablePadding="8dp"
+                    android:nextFocusUp="@id/timelineScrubContainer"
+                    android:text="Áudio e legendas"
+                    android:textSize="12.5sp"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/btnOsdSwitchSource"
+                    style="@style/WiHubTopTab"
+                    android:layout_height="38dp"
+                    android:drawableStart="@drawable/ic_nav_settings"
+                    android:drawablePadding="8dp"
+                    android:nextFocusUp="@id/timelineScrubContainer"
+                    android:text="Próxima fonte"
+                    android:textSize="12.5sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- =============================================================== -->
+    <!-- MODAL AUDIO & LEGENDAS (preserva o tempo exato ao trocar fonte) -->
+    <!-- =============================================================== -->
+    <FrameLayout
+        android:id="@+id/audioSubsModalOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#B8030606"
+        android:clickable="true"
+        android:visibility="gone">
+
+        <com.wihub.tv.ui.FluentPopoverView
+            android:id="@+id/audioSubsModalCard"
+            android:layout_width="760dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:elevation="24dp"
+            android:orientation="vertical"
+            android:padding="26dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_player_subtitles"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Áudio e legendas"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="19sp" />
+
+                <TextView
+                    android:id="@+id/audioSubsHint"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="O tempo atual do vídeo será mantido"
+                    android:textColor="@color/text_muted"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="300dp"
+                android:orientation="horizontal">
+
+                <!-- Coluna Esquerda: Idioma / Audio -->
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="14dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="Idioma / Áudio"
+                        android:textColor="@color/brand_lime"
+                        android:textSize="12.5sp" />
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/audioOptionsRecycler"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:clipToPadding="false"
+                        android:overScrollMode="never"
+                        android:padding="2dp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="match_parent"
+                    android:background="#1CF7F5EA" />
+
+                <!-- Coluna Direita: Legendas -->
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="14dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="Legendas"
+                        android:textColor="@color/brand_lime"
+                        android:textSize="12.5sp" />
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/subtitleOptionsRecycler"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:clipToPadding="false"
+                        android:overScrollMode="never"
+                        android:padding="2dp" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.wihub.tv.ui.FluentPopoverView>
+    </FrameLayout>
+
+    <!-- =============================================================== -->
+    <!-- ALERTA INTELIGENTE: APENAS FONTE CAM (GRAVACAO DE CINEMA)       -->
+    <!-- =============================================================== -->
+    <FrameLayout
+        android:id="@+id/camAlertOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#C4030606"
+        android:clickable="true"
+        android:visibility="gone">
+
+        <com.wihub.tv.ui.FluentPopoverView
+            android:id="@+id/camAlertCard"
+            android:layout_width="500dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:elevation="24dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="28dp">
+
+            <ImageView
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:src="@drawable/ic_alert_triangle"
+                android:importantForAccessibility="no" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:text="Apenas versão de cinema (CAM)"
+                android:textColor="@color/brand_ivory"
+                android:textSize="19sp" />
+
+            <TextView
+                android:id="@+id/camAlertDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:lineSpacingExtra="3dp"
+                android:text="Este título possui apenas gravações de cinema (CAM/TS) disponíveis no momento. A imagem e o áudio podem ter qualidade reduzida."
+                android:textColor="#C2F7F5EA"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="22dp"
+                android:orientation="horizontal"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <TextView
+                    android:id="@+id/btnCamContinue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="10dp"
+                    android:background="@drawable/hero_primary_btn_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
+                    android:text="Assistir mesmo assim"
+                    android:textColor="@color/brand_petrol"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnCamCancel"
+                    style="@style/WiHubTopTab"
+                    android:layout_height="40dp"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
+                    android:text="Voltar"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </com.wihub.tv.ui.FluentPopoverView>
+    </FrameLayout>
+
+    <!-- =============================================================== -->
+    <!-- SUGESTAO DE PROXIMO EPISODIO (miniatura + titulo nos ultimos 25s)-->
+    <!-- =============================================================== -->
+    <LinearLayout
+        android:id="@+id/nextEpisodeCard"
+        android:layout_width="450dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="36dp"
+        android:layout_marginBottom="36dp"
+        android:background="@drawable/modal_surface_bg"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/nextEpThumb"
+            android:layout_width="138dp"
+            android:layout_height="78dp"
+            android:layout_marginEnd="14dp"
+            android:background="#FF111918"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/nextEpHeader"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.04"
+                android:text="Próximo episódio"
+                android:textColor="@color/brand_lime"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/nextEpTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="2"
+                android:textColor="@color/brand_ivory"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/nextEpCountdown"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="Iniciando em 20s"
+                android:textColor="#A8F7F5EA"
+                android:textSize="11.5sp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnNextEpPlay"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/hero_primary_btn_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="Assistir agora"
+                    android:textColor="@color/brand_petrol"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/btnNextEpDismiss"
+                    style="@style/WiHubTopTab"
+                    android:layout_height="34dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="Dispensar"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- =============================================================== -->
+    <!-- A SEGUIR: POPULARES PARA ASSISTIR AO ACABAR FILME / ULTIMO EP   -->
+    <!-- =============================================================== -->
+    <FrameLayout
+        android:id="@+id/upNextOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#DC040908"
+        android:clickable="true"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="vertical"
+            android:paddingStart="48dp"
+            android:paddingTop="24dp"
+            android:paddingEnd="48dp"
+            android:paddingBottom="24dp">
+
+            <TextView
+                android:id="@+id/upNextSubtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.06"
+                android:text="A SEGUIR · POPULARES NO WIHUB"
+                android:textColor="@color/brand_lime"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/upNextTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="sans-serif-black"
+                android:text="Próximos filmes para assistir"
+                android:textColor="@color/brand_ivory"
+                android:textSize="28sp" />
+
+            <com.wihub.tv.ui.FadingEdgeRecyclerView
+                android:id="@+id/upNextRecycler"
+                android:layout_width="match_parent"
+                android:layout_height="236dp"
+                android:layout_marginTop="12dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:overScrollMode="never"
+                android:paddingTop="14dp"
+                android:paddingEnd="24dp"
+                android:paddingBottom="14dp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnUpNextReplay"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="12dp"
+                    android:background="@drawable/hero_primary_btn_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
+                    android:text="Assistir novamente"
+                    android:textColor="@color/brand_petrol"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnUpNextBack"
+                    style="@style/WiHubTopTab"
+                    android:layout_height="40dp"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
+                    android:text="Voltar ao WiHub"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- =============================================================== -->
+    <!-- OVERLAY DE ERRO REDESENHADO (padrao WiHub sem verde / sem emoji)-->
+    <!-- =============================================================== -->
+    <FrameLayout
+        android:id="@+id/errorOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#CC030606"
+        android:clickable="true"
+        android:visibility="gone">
+
+        <com.wihub.tv.ui.FluentPopoverView
+            android:id="@+id/errorModalCard"
+            android:layout_width="500dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:elevation="24dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="28dp">
+
+            <ImageView
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:src="@drawable/ic_alert_triangle"
+                android:importantForAccessibility="no" />
+
+            <TextView
+                android:id="@+id/errorTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:text="Não foi possível reproduzir"
+                android:textColor="@color/brand_ivory"
+                android:textSize="19sp" />
+
+            <TextView
+                android:id="@+id/errorDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:lineSpacingExtra="3dp"
+                android:text="Todas as fontes disponíveis falharam ou estão fora do ar neste momento."
+                android:textColor="#C2F7F5EA"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="22dp"
+                android:orientation="horizontal"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <TextView
+                    android:id="@+id/btnRetryStream"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="10dp"
+                    android:background="@drawable/hero_primary_btn_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:paddingStart="18dp"
+                    android:paddingEnd="18dp"
+                    android:text="Tentar novamente"
+                    android:textColor="@color/brand_petrol"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnNextOnError"
+                    style="@style/WiHubTopTab"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="10dp"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:text="Próximo canal"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnBackOnError"
+                    style="@style/WiHubTopTab"
+                    android:layout_height="40dp"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:text="Voltar"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </com.wihub.tv.ui.FluentPopoverView>
+    </FrameLayout>
+</FrameLayout>

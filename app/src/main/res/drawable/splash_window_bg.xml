@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <color android:color="#FF0C2B28" />
+    </item>
+    <item
+        android:width="413dp"
+        android:height="96dp"
+        android:drawable="@drawable/splash_wihub_full_centered"
+        android:gravity="center" />
+</layer-list>
