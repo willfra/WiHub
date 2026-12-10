@@ -1,14 +1,14 @@
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
 import { AuthForm } from "@/components/AuthForm";
-import { EditorialSplitLayout } from "@/components/EditorialSplitLayout";
+import { BrandWordmark } from "@/components/EditorialSplitLayout";
 
 const OAUTH_ERRORS: Record<string, string> = {
-  google_not_configured: "O login com Google ainda não está ativo neste ambiente. Use seu e-mail abaixo.",
-  oauth_state: "A sessão de autenticação expirou. Tente novamente.",
-  oauth_token: "Não foi possível concluir a autenticação com o Google.",
-  oauth_email: "Sua conta Google não informou um e-mail válido.",
-  oauth_failed: "Ocorreu uma falha temporária ao conectar com o Google.",
+  google_not_configured: "Login com Google indisponível no momento.",
+  oauth_state: "Sessão expirada. Tente novamente.",
+  oauth_token: "Não foi possível autenticar com o Google.",
+  oauth_email: "Não foi possível ler o e-mail da conta Google.",
+  oauth_failed: "Falha ao conectar com o Google. Tente novamente.",
 };
 
 export default async function EntrarPage(props: {
@@ -25,35 +25,38 @@ export default async function EntrarPage(props: {
   const oauthMessage = sp.error ? OAUTH_ERRORS[sp.error] : null;
 
   return (
-    <EditorialSplitLayout
-      wallpaperSrc="/images/wallpapers/night_lencois.webp"
-      wallpaperLabel="Lençóis sob o Luar"
-      activeNav="entrar"
-      isLoggedIn={false}
-      asideContent={
-        <div className="space-y-3">
-          <div className="wihub-kicker">
-            <span className="wihub-dot" />
-            <span>Conta WiHub</span>
-          </div>
-          <h2 className="wihub-heading text-[26px] sm:text-[30px] font-bold text-[#f7f5ea]">
-            Entre sem senhas. Até 3 TVs na mesma conta.
-          </h2>
-          <p className="text-[14px] leading-[1.6] text-[#f7f5ea]/68">
-            Gerencie seus dispositivos da sala e do quarto, acompanhe seus dias ativos e apoie
-            quando quiser.
-          </p>
-        </div>
-      }
-    >
-      <div className="space-y-6">
-        {oauthMessage && (
-          <p className="border-l-2 border-[#ddf477] pl-3.5 text-[13px] text-[#f7f5ea]/82">
-            {oauthMessage}
-          </p>
-        )}
-        <AuthForm nextPath={nextPath} />
+    <div className="relative min-h-dvh w-full overflow-hidden">
+      {/* Wallpaper ocupando 100% da tela inteira — corte seco sem degradê saindo para o painel */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/images/wallpapers/day_ribbon_lime.webp"
+        alt=""
+        className="fixed inset-0 h-full w-full object-cover select-none wihub-art-enter"
+      />
+
+      {/* Logo oficial WiHub maior flutuando sobre o wallpaper (desktop) */}
+      <div className="hidden lg:block fixed left-12 top-11 z-10 drop-shadow-[0_4px_20px_rgba(4,12,11,0.45)]">
+        <BrandWordmark size="lg" />
       </div>
-    </EditorialSplitLayout>
+
+      {/* Painel lateral de login com corte seco + efeito Fluent/Acrylic (blur + saturação 255%) */}
+      <div className="relative z-20 ml-auto flex min-h-dvh w-full flex-col justify-between px-7 py-10 sm:px-12 lg:w-[470px] xl:w-[510px] lg:px-14 lg:py-12 wihub-fluent-panel">
+        {/* Logo oficial maior no mobile */}
+        <div className="relative z-10 lg:hidden">
+          <BrandWordmark size="lg" />
+        </div>
+
+        <div className="relative z-10 my-auto w-full max-w-[380px] mx-auto py-8 space-y-6">
+          {oauthMessage && (
+            <p className="border-l-2 border-[#ff8a8a] pl-3.5 text-[13px] text-[#ff9e9e]">
+              {oauthMessage}
+            </p>
+          )}
+          <AuthForm nextPath={nextPath} />
+        </div>
+
+        <div className="relative z-10 h-2" />
+      </div>
+    </div>
   );
 }

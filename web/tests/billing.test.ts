@@ -1,6 +1,12 @@
 import crypto from "crypto";
 import { describe, expect, it } from "vitest";
-import { normalizeUserCode, signLicensePayload, verifyLicenseSignature } from "@/lib/crypto";
+import {
+  hashPassword,
+  normalizeUserCode,
+  signLicensePayload,
+  verifyLicenseSignature,
+  verifyPassword,
+} from "@/lib/crypto";
 import { buildEconomyReport } from "@/lib/economy";
 import { computeEntitlement, computeExtendedPaidUntil, DAY_MS } from "@/lib/entitlement";
 import { verifyMercadoPagoWebhookSignature } from "@/lib/payments/mercadopago";
@@ -144,5 +150,19 @@ describe("Pay-What-You-Want Payments, Economy & Mercado Pago Webhook", () => {
     expect(normalizeUserCode("4829")).toBe("WIH-4829");
     expect(normalizeUserCode("wih4829")).toBe("WIH-4829");
     expect(normalizeUserCode(" WIH-4829 ")).toBe("WIH-4829");
+  });
+
+  it("hashes and verifies user passwords safely with per-user random salt", () => {
+    const hashA = hashPassword("MinhaSenhaForte123!");
+    const hashB = hashPassword("MinhaSenhaForte123!");
+
+    expect(hashA).not.toBe(hashB);
+    expect(hashA.startsWith("scrypt$")).toBe(true);
+    expect(verifyPassword("MinhaSenhaForte123!", hashA)).toBe(true);
+    expect(verifyPassword("MinhaSenhaForte123!", hashB)).toBe(true);
+    expect(verifyPassword("SenhaErrada123!", hashA)).toBe(false);
+    expect(verifyPassword("", hashA)).toBe(false);
+    expect(verifyPassword("MinhaSenhaForte123!", null)).toBe(false);
+    expect(verifyPassword("MinhaSenhaForte123!", "invalid-format")).toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AuthForm } from "./AuthForm";
-import { EditorialSplitLayout } from "./EditorialSplitLayout";
+import { BrandWordmark, EditorialSplitLayout } from "./EditorialSplitLayout";
 
 interface ActivateTvClientProps {
   initialCode: string;
@@ -98,54 +98,40 @@ export function ActivateTvClient({ initialCode, userEmail }: ActivateTvClientPro
 
   const normalizedCheck = /^WIH-\d{4}$/.test(code) || /^\d{4}$/.test(code);
 
-  // Estado 1: Usuário ainda não autenticado — mantém o código salvo e usa a mesma lateral viva
+  // Estado 1: Usuário ainda não autenticado — usa o mesmo fundo day_ribbon_lime + painel Fluent seco
   if (!userEmail) {
     const nextUrl = code ? `/ativar?code=${encodeURIComponent(code)}` : "/ativar";
     return (
-      <EditorialSplitLayout
-        wallpaperSrc={activeSwatch.preview}
-        wallpaperLabel={activeSwatch.label}
-        activeNav="ativar"
-        isLoggedIn={false}
-        asideContent={
-          <div className="space-y-3">
-            <div className="wihub-kicker">
-              <span className="wihub-dot" />
-              <span>Pareamento da TV</span>
-            </div>
-            {code ? (
-              <>
-                <p className="wihub-tabular text-[34px] sm:text-[40px] font-extrabold tracking-[0.14em] text-[#ddf477]">
-                  {code}
-                </p>
-                <p className="text-[14.5px] leading-[1.6] text-[#f7f5ea]/72">
-                  Código reconhecido. Entre na sua conta ao lado para vincular esta TV e iniciar
-                  seus 30 dias grátis.
-                </p>
-              </>
-            ) : (
-              <>
-                <h2 className="wihub-heading text-[26px] sm:text-[30px] font-bold text-[#f7f5ea]">
-                  Conecte sua TV pelo celular.
-                </h2>
-                <p className="text-[14px] leading-[1.6] text-[#f7f5ea]/68">
-                  Primeiro entre com Google ou e-mail; no passo seguinte você confirma o código
-                  WIH-XXXX exibido na TV.
-                </p>
-              </>
-            )}
-          </div>
-        }
-      >
-        <AuthForm
-          nextPath={nextUrl}
-          eyebrow="Passo 1 de 2 · Sua conta"
-          heading="Entre para ativar sua TV"
-          onAuthenticated={() => {
-            router.refresh();
-          }}
+      <div className="relative min-h-dvh w-full overflow-hidden">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/images/wallpapers/day_ribbon_lime.webp"
+          alt=""
+          className="fixed inset-0 h-full w-full object-cover select-none wihub-art-enter"
         />
-      </EditorialSplitLayout>
+
+        <div className="hidden lg:block fixed left-12 top-11 z-10 drop-shadow-[0_4px_20px_rgba(4,12,11,0.45)]">
+          <BrandWordmark size="lg" />
+        </div>
+
+        <div className="relative z-20 ml-auto flex min-h-dvh w-full flex-col justify-between px-7 py-10 sm:px-12 lg:w-[470px] xl:w-[510px] lg:px-14 lg:py-12 wihub-fluent-panel">
+          <div className="relative z-10 lg:hidden">
+            <BrandWordmark size="lg" />
+          </div>
+
+          <div className="relative z-10 my-auto w-full max-w-[380px] mx-auto py-8">
+            <AuthForm
+              nextPath={nextUrl}
+              tvCodeHint={code || undefined}
+              onAuthenticated={() => {
+                router.refresh();
+              }}
+            />
+          </div>
+
+          <div className="relative z-10 h-2" />
+        </div>
+      </div>
     );
   }
 

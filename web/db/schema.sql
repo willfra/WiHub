@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   email TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL DEFAULT '',
+  password_hash TEXT,
   google_sub TEXT UNIQUE,
   is_exempt BOOLEAN NOT NULL DEFAULT FALSE,
   trial_used BOOLEAN NOT NULL DEFAULT FALSE,

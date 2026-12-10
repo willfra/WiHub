@@ -1,13 +1,18 @@
 import Link from "next/link";
 
 interface BrandWordmarkProps {
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg";
 }
 
 export function BrandWordmark({ size = "md" }: BrandWordmarkProps) {
-  const h = size === "sm" ? "h-[22px]" : "h-[26px]";
+  const h =
+    size === "lg"
+      ? "h-[44px] sm:h-[52px]"
+      : size === "sm"
+      ? "h-[26px]"
+      : "h-[32px]";
   return (
-    <Link href="/" className="inline-flex items-center gap-1.5 select-none group">
+    <Link href="/" className="inline-flex items-center gap-2 select-none group">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src="/images/wihub-mark.webp"
