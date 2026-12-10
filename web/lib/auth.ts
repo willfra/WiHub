@@ -209,29 +209,45 @@ export async function requestEmailOtp(email: string): Promise<{ sent: boolean; d
 
   const resendKey = process.env.RESEND_API_KEY?.trim();
   if (resendKey) {
-    const from = process.env.RESEND_FROM_EMAIL || "WiHub <noreply@wihub.app>";
-    const resp = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from,
-        to: [cleanEmail],
-        subject: `Seu código de acesso WiHub: ${code}`,
-        html: `
-          <div style="font-family:system-ui,sans-serif;background:#081413;color:#F7F5EA;padding:32px;border-radius:12px;max-width:460px">
-            <h2 style="color:#DDF477;margin-top:0">WiHub</h2>
-            <p>Use o código abaixo para entrar na sua conta e conectar sua TV:</p>
-            <div style="font-size:32px;font-weight:800;letter-spacing:8px;background:#102927;color:#DDF477;padding:16px 24px;border-radius:10px;text-align:center;margin:20px 0">${code}</div>
-            <p style="font-size:13px;color:#B8C2BD">Este código expira em ${OTP_TTL_MINUTES} minutos. Se você não solicitou, pode ignorar este e-mail.</p>
-          </div>
-        `,
-      }),
-    });
+    const configuredFrom = process.env.RESEND_FROM_EMAIL?.trim() || "WiHub <onboarding@resend.dev>";
+    const html = `
+      <div style="font-family:system-ui,sans-serif;background:#081413;color:#F7F5EA;padding:32px;border-radius:12px;max-width:460px">
+        <h2 style="color:#DDF477;margin-top:0">WiHub</h2>
+        <p>Use o código abaixo para entrar na sua conta e conectar sua TV:</p>
+        <div style="font-size:32px;font-weight:800;letter-spacing:8px;background:#102927;color:#DDF477;padding:16px 24px;border-radius:10px;text-align:center;margin:20px 0">${code}</div>
+        <p style="font-size:13px;color:#B8C2BD">Este código expira em ${OTP_TTL_MINUTES} minutos. Se você não solicitou, pode ignorar este e-mail.</p>
+      </div>
+    `;
+    const sendViaResend = (from: string) =>
+      fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from,
+          to: [cleanEmail],
+          subject: `Seu código de acesso WiHub: ${code}`,
+          html,
+        }),
+      });
+
+    let resp = await sendViaResend(configuredFrom);
+    if (!resp.ok && configuredFrom !== "WiHub <onboarding@resend.dev>") {
+      const errText = await resp.text().catch(() => "");
+      if (resp.status === 403 || errText.toLowerCase().includes("domain")) {
+        console.warn("[WiHub Resend] Configured domain not verified, falling back to onboarding@resend.dev");
+        resp = await sendViaResend("WiHub <onboarding@resend.dev>");
+      }
+    }
     if (!resp.ok) {
-      return { sent: false, error: "Não foi possível enviar o e-mail agora. Tente novamente." };
+      const errDetail = await resp.text().catch(() => "");
+      console.error("[WiHub Resend] Send failed:", resp.status, errDetail);
+      return {
+        sent: false,
+        error: "Não foi possível enviar o e-mail agora. Tente entrar com Google ou tente novamente.",
+      };
     }
     return { sent: true };
   }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import Script from "next/script";
 import type { EconomyReport } from "@/lib/economy";
 import { MIN_RECURRING_CARD_AMOUNT_CENTS, MIN_SUPPORT_AMOUNT_CENTS, parseBrlToCents } from "@/lib/payments/provider";
 
@@ -131,18 +132,35 @@ export function SupportClient({
     try {
       let cardToken = "sandbox_card_token";
       const cleanDigits = cardNumber.replace(/\D/g, "");
-      const paymentMethodId = cleanDigits.startsWith("5") ? "master" : "visa";
+      let paymentMethodId = cleanDigits.startsWith("5") ? "master" : "visa";
+      let issuerId: string | undefined;
 
       if (mpPublicKey && !sandboxMode) {
-        // Production tokenization via MercadoPago.js (when public key is configured)
-        const mpGlobal = (window as unknown as { MercadoPago?: new (pk: string) => { createCardToken: (p: Record<string, string>) => Promise<{ id: string }> } }).MercadoPago;
+        // Production tokenization via MercadoPago.js v2 (loads when NEXT_PUBLIC_MERCADOPAGO_PUBLIC_KEY is set)
+        type MpInstance = {
+          getPaymentMethods: (opts: { bin: string }) => Promise<{
+            results?: Array<{ id?: string; issuer?: { id?: string | number } }>;
+          }>;
+          createCardToken: (p: Record<string, string>) => Promise<{ id: string }>;
+        };
+        const mpGlobal = (window as unknown as { MercadoPago?: new (pk: string, opts?: { locale?: string }) => MpInstance }).MercadoPago;
         if (!mpGlobal) {
           setError("SDK de pagamento ainda carregando. Tente novamente em 2 segundos.");
           return;
         }
         const [expMonth, expYearRaw] = cardExpiry.split("/").map((s) => s.trim());
         const expYear = expYearRaw && expYearRaw.length === 2 ? `20${expYearRaw}` : expYearRaw;
-        const mp = new mpGlobal(mpPublicKey);
+        const mp = new mpGlobal(mpPublicKey, { locale: "pt-BR" });
+        if (cleanDigits.length >= 6) {
+          try {
+            const pm = await mp.getPaymentMethods({ bin: cleanDigits.slice(0, 6) });
+            const first = pm.results?.[0];
+            if (first?.id) paymentMethodId = first.id;
+            if (first?.issuer?.id) issuerId = String(first.issuer.id);
+          } catch {
+            // fallback to prefix detection
+          }
+        }
         const tok = await mp.createCardToken({
           cardNumber: cleanDigits,
           cardholderName: cardHolder.trim(),
@@ -163,6 +181,7 @@ export function SupportClient({
           recurring,
           cardToken,
           paymentMethodId,
+          issuerId,
           identificationType: "CPF",
           identificationNumber: cardCpf.replace(/\D/g, ""),
         }),
@@ -207,6 +226,9 @@ export function SupportClient({
 
   return (
     <div className="grid gap-6 lg:grid-cols-12">
+      {mpPublicKey && !sandboxMode && (
+        <Script src="https://sdk.mercadopago.com/js/v2" strategy="afterInteractive" />
+      )}
       {/* Coluna de Valor Real & Economia */}
       <div className="lg:col-span-5 space-y-4">
         <div className="wihub-card p-6 space-y-4">
