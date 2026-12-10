@@ -459,6 +459,16 @@
                 android:clipChildren="false"
                 android:clipToPadding="false">
 
+                <!-- Tarja discreta de carência (+1 a +7 dias após vencimento mensal) -->
+                <include
+                    android:id="@+id/homeGraceBanner"
+                    layout="@layout/view_grace_banner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="96dp"
+                    android:layout_marginTop="16dp"
+                    android:layout_marginEnd="36dp" />
+
                 <!-- 1. HERO CINEMATOGRAFICO: lado esquerdo bem escuro/sumido, lado direito limpo sem sombra no topo -->
                 <FrameLayout
                     android:id="@+id/heroBannerSection"
@@ -1309,6 +1319,13 @@
         android:orientation="vertical"
         android:padding="14dp"
         android:visibility="gone">
+
+        <TextView
+            android:id="@+id/optSettingsAccount"
+            style="@style/WiHubModalOption"
+            android:layout_marginBottom="2dp"
+            android:drawableStart="@drawable/ic_nav_user"
+            android:text="Minha conta e apoio" />
 
         <TextView
             android:id="@+id/optSettingsQr"

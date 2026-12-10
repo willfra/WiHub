@@ -99,6 +99,15 @@
                 android:textSize="12.5sp" />
         </LinearLayout>
 
+        <!-- Tarja discreta de carência -->
+        <include
+            android:id="@+id/liveGraceBanner"
+            layout="@layout/view_grace_banner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_marginBottom="8dp" />
+
         <!-- Categorias SEM fundo de card (texto limpo + tracinho Lima na ativa, com fumaca esquerda) -->
         <com.wihub.tv.ui.FadingEdgeRecyclerView
             android:id="@+id/categoriesRecycler"

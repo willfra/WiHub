@@ -115,5 +115,17 @@
             android:screenOrientation="landscape"
             android:theme="@style/Theme.WiHub" />
 
+        <activity
+            android:name=".billing.OnboardingActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.WiHub" />
+
+        <activity
+            android:name=".billing.SupportPaywallActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.WiHub" />
+
     </application>
 </manifest>

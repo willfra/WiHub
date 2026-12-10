@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+:root {
+  --bg-deep: #060f0e;
+  --brand-petrol: #102927;
+  --brand-lime: #ddf477;
+  --brand-ivory: #f7f5ea;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #060f0e;
+  background-image:
+    radial-gradient(ellipse 68% 45% at 72% 8%, rgba(26, 74, 62, 0.45) 0%, rgba(6, 15, 14, 0) 68%),
+    radial-gradient(ellipse 52% 40% at 15% 22%, rgba(16, 48, 43, 0.36) 0%, rgba(6, 15, 14, 0) 65%),
+    linear-gradient(180deg, #071211 0%, #050c0b 52%, #040908 100%);
+  color: var(--brand-ivory);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  transition: background-color 0.25s ease;
+}
+
+html[data-ambient="bright"] body {
+  background-color: #0c1f1d;
+  background-image:
+    radial-gradient(ellipse 75% 50% at 72% 8%, rgba(44, 108, 90, 0.52) 0%, rgba(12, 31, 29, 0) 70%),
+    radial-gradient(ellipse 55% 45% at 16% 24%, rgba(28, 76, 68, 0.45) 0%, rgba(12, 31, 29, 0) 68%),
+    linear-gradient(180deg, #0d2220 0%, #091716 55%, #071211 100%);
+}
+
+.wihub-card {
+  background: rgba(14, 34, 32, 0.72);
+  border: 1px solid rgba(247, 245, 234, 0.11);
+  backdrop-filter: blur(18px);
+  border-radius: 20px;
+}
+
+.wihub-btn-primary {
+  background: var(--brand-lime);
+  color: #081413;
+  font-weight: 800;
+  border-radius: 12px;
+  transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
+  box-shadow: 0 10px 28px -10px rgba(221, 244, 119, 0.5);
+}
+
+.wihub-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+  box-shadow: 0 14px 32px -10px rgba(221, 244, 119, 0.65);
+}
+
+.wihub-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.wihub-btn-ghost {
+  background: rgba(247, 245, 234, 0.06);
+  color: var(--brand-ivory);
+  border: 1px solid rgba(247, 245, 234, 0.15);
+  border-radius: 12px;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.wihub-btn-ghost:hover:not(:disabled) {
+  background: rgba(247, 245, 234, 0.12);
+  border-color: rgba(247, 245, 234, 0.25);
+}
+
+.wihub-input {
+  background: rgba(6, 15, 14, 0.76);
+  border: 1px solid rgba(247, 245, 234, 0.16);
+  color: var(--brand-ivory);
+  border-radius: 12px;
+  padding: 12px 14px;
+  width: 100%;
+  outline: none;
+  font-size: 16px;
+}
+
+.wihub-input:focus {
+  border-color: var(--brand-lime);
+  box-shadow: 0 0 0 3px rgba(221, 244, 119, 0.18);
+}
+
+.wihub-tv-frame {
+  background: linear-gradient(160deg, #272f2e 0%, #0d1211 45%, #1d2524 100%);
+  box-shadow:
+    0 34px 72px -16px rgba(0, 0, 0, 0.88),
+    0 0 0 1px rgba(247, 245, 234, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.wihub-phone-frame {
+  background: linear-gradient(155deg, #2e3736 0%, #0b1110 42%, #242d2c 100%);
+  box-shadow:
+    0 28px 60px -14px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}

@@ -31,6 +31,7 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.wihub.tv.R
+import com.wihub.tv.billing.BillingManager
 import com.wihub.tv.catalog.CatalogCacheManager
 import com.wihub.tv.catalog.AddonCatalogClient
 import com.wihub.tv.data.AppRepository
@@ -581,14 +582,17 @@ class SearchActivity : WiHubBaseActivity() {
         }
         searchSideHome.setOnClickListener { finish() }
         searchSideMovies.setOnClickListener {
+            if (!BillingManager.ensureStreamingAccess(this)) return@setOnClickListener
             CatalogActivity.launch(this, CatalogActivity.TYPE_MOVIE)
             finish()
         }
         searchSideSeries.setOnClickListener {
+            if (!BillingManager.ensureStreamingAccess(this)) return@setOnClickListener
             CatalogActivity.launch(this, CatalogActivity.TYPE_SERIES)
             finish()
         }
         searchSideLive.setOnClickListener {
+            if (!BillingManager.ensureStreamingAccess(this)) return@setOnClickListener
             startActivity(Intent(this, LiveGuideActivity::class.java))
             finish()
         }
@@ -637,6 +641,30 @@ class SearchActivity : WiHubBaseActivity() {
     private fun loadTrendingSuggestions() {
         searchJob?.cancel()
         searchJob = uiScope.launch {
+            if (!BillingManager.refreshLocalEvaluation(this@SearchActivity).isStreamingAllowed) {
+                mediaAdapter.submit(emptyList())
+                mediaHeader.visibility = View.GONE
+                mediaRecycler.visibility = View.GONE
+                liveAdapter.submit(emptyList())
+                liveHeader.visibility = View.GONE
+                liveRecycler.visibility = View.GONE
+
+                val installed = withContext(Dispatchers.IO) {
+                    cachedSessionApps ?: run {
+                        val hidden = configStore.load().hiddenPackages.toSet()
+                        appRepo.loadInstalledApps(hidden).also { cachedSessionApps = it }
+                    }
+                }
+                appsHeader.text = "Apps instalados (${installed.size})"
+                appsAdapter.submit(installed)
+                appsHeader.visibility = if (installed.isNotEmpty()) View.VISIBLE else View.GONE
+                appsRecycler.visibility = if (installed.isNotEmpty()) View.VISIBLE else View.GONE
+                searchStatus.visibility = View.VISIBLE
+                searchStatus.text =
+                    "Streaming pausado · Você continua podendo buscar e abrir todos os seus apps instalados."
+                return@launch
+            }
+
             searchStatus.visibility = View.GONE
             val liveDef = async(Dispatchers.IO) { iptvRepo.getHomeLiveNow(limit = 10) }
 
@@ -698,6 +726,36 @@ class SearchActivity : WiHubBaseActivity() {
         searchJob?.cancel()
         searchJob = uiScope.launch {
             if (!immediate) delay(420L)
+            val streamingAllowed = BillingManager.refreshLocalEvaluation(this@SearchActivity).isStreamingAllowed
+            if (!streamingAllowed) {
+                searchStatus.visibility = View.VISIBLE
+                searchStatus.text = "Buscando \"$query\" nos seus apps instalados..."
+                val appHits = withContext(Dispatchers.IO) {
+                    val allApps = cachedSessionApps ?: run {
+                        val hidden = configStore.load().hiddenPackages.toSet()
+                        appRepo.loadInstalledApps(hidden).also { cachedSessionApps = it }
+                    }
+                    allApps.filter { it.label.contains(query, ignoreCase = true) }
+                }
+                mediaAdapter.submit(emptyList())
+                mediaHeader.visibility = View.GONE
+                mediaRecycler.visibility = View.GONE
+                liveAdapter.submit(emptyList())
+                liveHeader.visibility = View.GONE
+                liveRecycler.visibility = View.GONE
+
+                appsHeader.text = "Apps instalados (${appHits.size})"
+                appsAdapter.submit(appHits)
+                appsHeader.visibility = if (appHits.isNotEmpty()) View.VISIBLE else View.GONE
+                appsRecycler.visibility = if (appHits.isNotEmpty()) View.VISIBLE else View.GONE
+                searchStatus.text = if (appHits.isNotEmpty()) {
+                    "${appHits.size} app(s) encontrado(s) para \"$query\" · Streaming pausado (apoie em Ajustes para liberar filmes, séries e TV ao vivo)."
+                } else {
+                    "Nenhum app encontrado para \"$query\" · Streaming pausado (apoie em Ajustes para liberar filmes, séries e TV ao vivo)."
+                }
+                return@launch
+            }
+
             searchStatus.visibility = View.VISIBLE
             searchStatus.text = "Buscando \"$query\" em filmes, séries, canais ao vivo e apps..."
 

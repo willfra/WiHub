@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Handler
 import android.os.Looper
+import com.wihub.tv.billing.MonthlyUsageStats
 import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.catalog.ReleaseDateUtils
 import kotlinx.coroutines.CoroutineScope
@@ -241,6 +242,34 @@ class WatchProgressDatabase(context: Context) :
     /** User Area "Assistidos e onde parou": complete watch history (including items dismissed from Home). */
     fun listWatchedHistory(limit: Int = 30): List<WatchProgressItem> =
         queryWatchProgress("ORDER BY updated_at DESC LIMIT $limit")
+
+    /**
+     * Computes real 30-day playback usage for the transparent savings & support summary.
+     * Groups multi-episode series by base content id so each series counts once as a unique title.
+     */
+    fun computeMonthlyUsageStats(nowMs: Long = System.currentTimeMillis()): MonthlyUsageStats {
+        val cutoff = nowMs - 30L * 24L * 60L * 60L * 1000L
+        var titles = 0
+        var totalMs = 0L
+        runCatching {
+            readableDatabase.rawQuery(
+                "SELECT COUNT(DISTINCT CASE WHEN instr(content_id, ':') > 0 THEN substr(content_id, 1, instr(content_id, ':') - 1) ELSE content_id END), " +
+                    "COALESCE(SUM(CASE WHEN completed = 1 AND duration_ms > position_ms THEN duration_ms ELSE position_ms END), 0) " +
+                    "FROM watch_progress WHERE updated_at >= ? AND position_ms >= ?",
+                arrayOf(cutoff.toString(), MIN_CONTINUE_POSITION_MS.toString())
+            ).use { c ->
+                if (c.moveToFirst()) {
+                    titles = c.getInt(0).coerceAtLeast(0)
+                    totalMs = c.getLong(1).coerceAtLeast(0L)
+                }
+            }
+        }
+        return MonthlyUsageStats(
+            titlesWatched30d = titles,
+            minutesWatched30d = (totalMs / 60_000L).toInt().coerceAtLeast(0),
+            liveSessions30d = 0
+        )
+    }
 
     private fun queryWatchProgress(clause: String): List<WatchProgressItem> {
         val list = mutableListOf<WatchProgressItem>()

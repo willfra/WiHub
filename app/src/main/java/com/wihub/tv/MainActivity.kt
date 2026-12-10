@@ -44,6 +44,10 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
 import coil.load
+import com.wihub.tv.billing.BillingManager
+import com.wihub.tv.billing.BillingSnapshot
+import com.wihub.tv.billing.GraceBannerController
+import com.wihub.tv.billing.OnboardingActivity
 import com.wihub.tv.catalog.CatalogAggregator
 import com.wihub.tv.catalog.CatalogCacheManager
 import com.wihub.tv.catalog.HomeCatalogSnapshot
@@ -131,6 +135,7 @@ class MainActivity : WiHubBaseActivity() {
     private lateinit var btnQuickInputs: View
     private lateinit var btnQuickInputsLabel: View
     private lateinit var hubPageContainer: View
+    private lateinit var homeGraceBanner: View
     private lateinit var hubRowsContainer: View
     private lateinit var scrollHintIcon: ImageView
 
@@ -189,8 +194,10 @@ class MainActivity : WiHubBaseActivity() {
     private lateinit var optAppUninstall: TextView
     private lateinit var reorderHintBanner: View
     private lateinit var btnTopSettings: ImageButton
+    private lateinit var optSettingsAccount: TextView
     private lateinit var optSettingsAutoLocation: TextView
     private var autoLocationSyncedThisSession: Boolean = false
+    private var onboardingCheckedThisBoot: Boolean = false
 
     // Cold-start animated splash overlay
     private lateinit var launchSplashOverlay: View
@@ -350,6 +357,7 @@ class MainActivity : WiHubBaseActivity() {
 
         // Immediately bind disk-cached Home snapshot (0ms) and observe background refreshes
         observeCachedHome()
+        observeBillingState()
 
         // Register TV wake-from-suspend listener (ACTION_SCREEN_ON / ACTION_USER_PRESENT)
         lastWakeRefreshMs = System.currentTimeMillis()
@@ -397,8 +405,40 @@ class MainActivity : WiHubBaseActivity() {
             }
         }
         refreshAll()
+        BillingManager.refreshLocalEvaluation(this)
+        BillingManager.syncInBackground(this, force = false)
+        launchOnboardingIfNeeded()
         // Refresh silently if cache became stale after inactivity (>20 min)
         CatalogCacheManager.triggerBackgroundRefresh(this, force = false)
+    }
+
+    private fun observeBillingState() {
+        applyBillingSnapshot(BillingManager.currentSnapshot(this))
+        uiScope.launch {
+            BillingManager.snapshot.collectLatest { snap ->
+                applyBillingSnapshot(snap)
+            }
+        }
+    }
+
+    private fun applyBillingSnapshot(snap: BillingSnapshot) {
+        if (::homeGraceBanner.isInitialized) {
+            GraceBannerController.bind(this, homeGraceBanner, snap)
+        }
+        if (::optSettingsAccount.isInitialized) {
+            optSettingsAccount.text = snap.shortStatusBadge()
+        }
+        if (isHubPageActive && !snap.isStreamingAllowed) {
+            returnToHomePage()
+        }
+    }
+
+    private fun launchOnboardingIfNeeded() {
+        if (splashActive || onboardingCheckedThisBoot || isFinishing || isDestroyed) return
+        onboardingCheckedThisBoot = true
+        if (BillingManager.shouldShowInitialOnboarding(this)) {
+            startActivity(Intent(this, OnboardingActivity::class.java))
+        }
     }
 
     override fun onPause() {
@@ -653,6 +693,9 @@ class MainActivity : WiHubBaseActivity() {
                 add(continueSection)
             }
             add(bottomDockRow)
+            if (homeGraceBanner.visibility == View.VISIBLE) {
+                add(homeGraceBanner)
+            }
             add(heroBannerSection)
             if (popularRecycler.visibility == View.VISIBLE && popularAdapter.itemCount > 0) {
                 add(popularRecycler)
@@ -687,8 +730,12 @@ class MainActivity : WiHubBaseActivity() {
         if (down && currentIdx == 0 && isHubPageActive) {
             return focusRow(heroBannerSection, -1)
         }
+        val targetRow = rows[nextIdx]
+        if (down && !isHubPageActive && (targetRow === homeGraceBanner || targetRow === heroBannerSection)) {
+            if (!BillingManager.ensureStreamingAccess(this)) return true
+        }
         val fromHorizontalRv = findParentRecycler(focused) != null || focused === watchNowCard
-        return focusRow(rows[nextIdx], if (fromHorizontalRv) preferredCenterX else -1)
+        return focusRow(targetRow, if (fromHorizontalRv) preferredCenterX else -1)
     }
 
     private fun focusRow(row: View, preferredCenterX: Int = -1): Boolean {
@@ -742,6 +789,7 @@ class MainActivity : WiHubBaseActivity() {
                     row.requestFocus()
                 }
             }
+            homeGraceBanner -> homeGraceBanner.findViewById<View>(R.id.btnGraceSupportNow)?.requestFocus() == true
             heroBannerSection -> btnHeroWatch.requestFocus()
             else -> btnTopSettings.requestFocus()
         }
@@ -811,6 +859,7 @@ class MainActivity : WiHubBaseActivity() {
         btnQuickInputs = findViewById(R.id.btnQuickInputs)
         btnQuickInputsLabel = findViewById(R.id.btnQuickInputsLabel)
         hubPageContainer = findViewById(R.id.hubPageContainer)
+        homeGraceBanner = findViewById(R.id.homeGraceBanner)
         hubRowsContainer = findViewById(R.id.hubRowsContainer)
         scrollHintIcon = findViewById(R.id.scrollHintIcon)
 
@@ -835,7 +884,10 @@ class MainActivity : WiHubBaseActivity() {
         FocusAnimator.attach(watchNowCard, 1.04f)
         FocusAnimator.attachLongPressOk(
             view = watchNowCard,
-            onClick = { latestWatchLaterItem?.let { MediaDetailActivity.launch(this, it) } },
+            onClick = {
+                if (!BillingManager.ensureStreamingAccess(this)) return@attachLongPressOk
+                latestWatchLaterItem?.let { MediaDetailActivity.launch(this, it) }
+            },
             onLongClick = { v -> latestWatchLaterItem?.let { mediaActions.showForMedia(it, v) } }
         )
 
@@ -915,10 +967,12 @@ class MainActivity : WiHubBaseActivity() {
             FocusAnimator.attach(it, 1.05f, limeGlowElevation = 8f)
         }
         btnHeroWatch.setOnClickListener {
+            if (!BillingManager.ensureStreamingAccess(this)) return@setOnClickListener
             inlineTrailers.releaseAll()
             playFeaturedDirectOrDetails()
         }
         btnHeroDetails.setOnClickListener {
+            if (!BillingManager.ensureStreamingAccess(this)) return@setOnClickListener
             inlineTrailers.releaseAll()
             featuredMedia?.let { MediaDetailActivity.launch(this, it) }
         }
@@ -952,10 +1006,12 @@ class MainActivity : WiHubBaseActivity() {
         }
         sideMovies.setOnClickListener {
             setSidebarExpanded(false)
+            if (!BillingManager.ensureStreamingAccess(this)) return@setOnClickListener
             CatalogActivity.launch(this, CatalogActivity.TYPE_MOVIE)
         }
         sideSeries.setOnClickListener {
             setSidebarExpanded(false)
+            if (!BillingManager.ensureStreamingAccess(this)) return@setOnClickListener
             CatalogActivity.launch(this, CatalogActivity.TYPE_SERIES)
         }
         sideLive.setOnClickListener {
@@ -1062,7 +1118,7 @@ class MainActivity : WiHubBaseActivity() {
     private fun handleFocusNavigation(focused: View) {
         val sectionId = when {
             isDescendantOf(focused, firstFoldContainer) || isDescendantOf(focused, topBar) -> 0
-            isDescendantOf(focused, heroBannerSection) -> 1
+            isDescendantOf(focused, homeGraceBanner) || isDescendantOf(focused, heroBannerSection) -> 1
             isDescendantOf(focused, popularHeaderRow) || isDescendantOf(focused, popularRecycler) -> 2
             isDescendantOf(focused, seriesRecycler) -> 3
             isDescendantOf(focused, recommendedRecycler) -> 4
@@ -1233,6 +1289,7 @@ class MainActivity : WiHubBaseActivity() {
     private fun setupPopovers() {
         popoverScrim.setOnClickListener { closeOpenPopover() }
 
+        optSettingsAccount = findViewById(R.id.optSettingsAccount)
         val optQr: TextView = findViewById(R.id.optSettingsQr)
         val optWall: TextView = findViewById(R.id.optSettingsWallpaper)
         val optRefresh: TextView = findViewById(R.id.optSettingsRefreshIptv)
@@ -1242,8 +1299,12 @@ class MainActivity : WiHubBaseActivity() {
         val btnScalePlus: TextView = findViewById(R.id.btnUiScalePlus)
         val txtScaleValue: TextView = findViewById(R.id.txtUiScaleValue)
         val txtVersion: TextView = findViewById(R.id.txtSettingsAppVersion)
-        listOf(optQr, optWall, optRefresh, optSettingsAutoLocation, optAndroid, btnScaleMinus, btnScalePlus).forEach {
+        listOf(optSettingsAccount, optQr, optWall, optRefresh, optSettingsAutoLocation, optAndroid, btnScaleMinus, btnScalePlus).forEach {
             FocusAnimator.attach(it, 1.04f)
+        }
+        optSettingsAccount.setOnClickListener {
+            closeOpenPopover()
+            BillingManager.openAccountOrSupport(this)
         }
 
         val verName = runCatching {
@@ -1362,7 +1423,7 @@ class MainActivity : WiHubBaseActivity() {
         appActionsPopover.visibility = View.GONE
         FocusAnimator.showPopoverElastic(settingsPopover, popoverScrim, btnTopSettings)
         updateScrollHintAnimationState(restartPulse = false)
-        findViewById<View>(R.id.optSettingsQr).requestFocus()
+        optSettingsAccount.requestFocus()
     }
 
     private fun openAppActionsModal(app: InstalledApp, anchorView: View) {
@@ -1590,7 +1651,8 @@ class MainActivity : WiHubBaseActivity() {
             inlineTrailers.cancelAllPreviews(immediate = true)
             mediaActions.showForMedia(summary, anchor)
         }
-        val onPosterCardClick: (MediaItemSummary, View) -> Unit = { summary, cardView ->
+        val onPosterCardClick: (MediaItemSummary, View) -> Unit = click@{ summary, cardView ->
+            if (!BillingManager.ensureStreamingAccess(this)) return@click
             val playing = inlineTrailers.handOffActiveTrailerForFullscreen(cardView, summary)
             if (playing != null) {
                 PlayerActivity.launchTrailer(
@@ -1696,7 +1758,10 @@ class MainActivity : WiHubBaseActivity() {
             matchParentWidth = false,
             showAllChannelsTile = true,
             onOpenGuide = { openLiveGuide() },
-            onChannelClick = { list, index -> PlayerActivity.launch(this, list, index) },
+            onChannelClick = { list, index ->
+                if (!BillingManager.ensureStreamingAccess(this)) return@LiveChannelAdapter
+                PlayerActivity.launch(this, list, index)
+            },
             onChannelLongClick = { entry ->
                 uiScope.launch {
                     val nowFav = iptvRepo.toggleFavorite(entry.channel.id)
@@ -2499,6 +2564,7 @@ class MainActivity : WiHubBaseActivity() {
                 homeScroll.scrollTo(0, 0)
                 focusFirstAppWhenReady()
                 updateScrollHintAnimationState(restartPulse = true)
+                launchOnboardingIfNeeded()
             }
             .start()
     }
@@ -2509,6 +2575,7 @@ class MainActivity : WiHubBaseActivity() {
     }
 
     private fun resumeWatchItem(item: WatchProgressItem) {
+        if (!BillingManager.ensureStreamingAccess(this)) return
         PlayerActivity.launchVod(
             context = this,
             contentId = item.contentId,
@@ -2706,6 +2773,7 @@ class MainActivity : WiHubBaseActivity() {
     }
 
     private fun openLiveGuide() {
+        if (!BillingManager.ensureStreamingAccess(this)) return
         startActivity(Intent(this, LiveGuideActivity::class.java))
     }
 

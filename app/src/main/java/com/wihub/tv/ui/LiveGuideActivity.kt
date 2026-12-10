@@ -21,6 +21,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import com.wihub.tv.R
+import com.wihub.tv.billing.BillingManager
+import com.wihub.tv.billing.GraceBannerController
 import com.wihub.tv.iptv.IptvRepository
 import com.wihub.tv.iptv.LiveChannelWithNow
 import com.wihub.tv.iptv.LiveChannelWithSchedule
@@ -100,6 +102,8 @@ class LiveGuideActivity : WiHubBaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!BillingManager.ensureStreamingAccess(this, finishIfBlocked = true)) return
+        GraceBannerController.bind(this, findViewById(R.id.liveGraceBanner), BillingManager.currentSnapshot(this))
         currentWindow = EpgTimeWindow.current()
         epgTimeHeader.setTimeWindow(currentWindow)
         mainHandler.removeCallbacks(epgClockTicker)

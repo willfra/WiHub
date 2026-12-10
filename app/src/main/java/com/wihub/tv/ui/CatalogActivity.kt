@@ -26,6 +26,8 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
 import coil.load
 import com.wihub.tv.R
+import com.wihub.tv.billing.BillingManager
+import com.wihub.tv.billing.GraceBannerController
 import com.wihub.tv.catalog.CachedShelf
 import com.wihub.tv.catalog.CatalogAggregator
 import com.wihub.tv.catalog.CatalogCacheManager
@@ -125,6 +127,8 @@ class CatalogActivity : WiHubBaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!BillingManager.ensureStreamingAccess(this, finishIfBlocked = true)) return
+        GraceBannerController.bind(this, findViewById(R.id.catalogGraceBanner), BillingManager.currentSnapshot(this))
         refreshVisiblePosterBadges()
         // Silently refresh in background only if cache became stale (>20 min)
         CatalogCacheManager.triggerBackgroundRefresh(this, force = false)

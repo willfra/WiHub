@@ -1,0 +1,338 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_deep">
+
+    <ImageView
+        android:id="@+id/onboardingAcrylicBlurView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/acrylic_scrim" />
+
+    <!-- Logo oficial WiHub no topo esquerdo -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="42dp"
+        android:layout_marginTop="28dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:adjustViewBounds="true"
+            android:contentDescription="@string/app_name"
+            android:src="@drawable/logo_wihub_mark_inline" />
+
+        <ImageView
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="5dp"
+            android:adjustViewBounds="true"
+            android:importantForAccessibility="no"
+            android:src="@drawable/logo_wihub_text" />
+    </LinearLayout>
+
+    <!-- PASSO 1: Boas-vindas -->
+    <LinearLayout
+        android:id="@+id/onboardingWelcomeContainer"
+        android:layout_width="780dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp">
+
+        <TextView
+            android:id="@+id/welcomeEyebrow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-black"
+            android:letterSpacing="0.12"
+            android:text="1 MÊS GRÁTIS · SEM CARTÃO DE CRÉDITO"
+            android:textColor="@color/brand_lime"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/welcomeTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:fontFamily="sans-serif-black"
+            android:letterSpacing="-0.02"
+            android:text="Bem-vindo ao WiHub"
+            android:textColor="@color/brand_ivory"
+            android:textSize="40sp" />
+
+        <TextView
+            android:id="@+id/welcomeSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:lineSpacingExtra="4dp"
+            android:text="Conecte sua conta pelo celular em poucos segundos para personalizar a tela inicial e liberar 30 dias grátis em filmes, séries e TV ao vivo."
+            android:textColor="#CCF7F5EA"
+            android:textSize="15.5sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:background="@drawable/economy_panel_bg"
+            android:orientation="vertical"
+            android:padding="20dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="•  30 dias grátis completos no streaming e TV ao vivo — sem cadastrar cartão"
+                android:textColor="@color/brand_ivory"
+                android:textSize="14.5sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="•  Configure cidade do clima, papel de parede e listas direto pelo celular"
+                android:textColor="#DCF7F5EA"
+                android:textSize="14.5sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="•  Depois do primeiro mês, você decide quanto apoiar (a partir de R$ 1,00)"
+                android:textColor="#DCF7F5EA"
+                android:textSize="14.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnStartActivation"
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:background="@drawable/hero_primary_pill_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="sans-serif-black"
+                android:gravity="center"
+                android:nextFocusRight="@id/btnWelcomeAppsOnly"
+                android:paddingStart="28dp"
+                android:paddingEnd="28dp"
+                android:text="Começar e ativar TV"
+                android:textColor="@color/brand_petrol_dark"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/btnWelcomeAppsOnly"
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:layout_marginStart="16dp"
+                android:background="@drawable/glass_pill_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:nextFocusLeft="@id/btnStartActivation"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
+                android:text="Usar apenas Apps da TV"
+                android:textColor="@color/brand_ivory"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- PASSO 2: QR Code + Código WIH-XXXX -->
+    <LinearLayout
+        android:id="@+id/onboardingQrContainer"
+        android:layout_width="900dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="50dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-black"
+                android:letterSpacing="-0.02"
+                android:text="Ative pelo celular"
+                android:textColor="@color/brand_ivory"
+                android:textSize="34sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:lineSpacingExtra="4dp"
+                android:text="1. Aponte a câmera para o QR Code ao lado\n2. Entre com Google ou código por e-mail\n3. Escolha o clima e o papel de parede e toque em Conectar"
+                android:textColor="#CCF7F5EA"
+                android:textSize="14.5sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:fontFamily="sans-serif-medium"
+                android:letterSpacing="0.08"
+                android:text="CÓDIGO DE ATIVAÇÃO"
+                android:textColor="#90F7F5EA"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/tvPairingCode"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:fontFamily="sans-serif-black"
+                android:letterSpacing="0.14"
+                android:text="--- ----"
+                android:textColor="@color/brand_lime"
+                android:textSize="44sp" />
+
+            <TextView
+                android:id="@+id/tvPairingUrl"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="Carregando endereço..."
+                android:textColor="#CCF7F5EA"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/tvPairingStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Gerando código de ativação..."
+                android:textColor="#9AF7F5EA"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnRegenerateCode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:background="@drawable/glass_pill_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:nextFocusRight="@id/btnQrAppsOnly"
+                    android:paddingStart="18dp"
+                    android:paddingEnd="18dp"
+                    android:text="Gerar novo código"
+                    android:textColor="@color/brand_ivory"
+                    android:textSize="13.5sp" />
+
+                <TextView
+                    android:id="@+id/btnQrAppsOnly"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="12dp"
+                    android:background="@drawable/glass_pill_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:nextFocusLeft="@id/btnRegenerateCode"
+                    android:paddingStart="18dp"
+                    android:paddingEnd="18dp"
+                    android:text="Só Apps da TV"
+                    android:textColor="#CCF7F5EA"
+                    android:textSize="13.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/onboardingQrCardFrame"
+            android:layout_width="268dp"
+            android:layout_height="268dp"
+            android:background="#FFF7F5EA"
+            android:padding="14dp">
+
+            <ImageView
+                android:id="@+id/onboardingQrImageView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:scaleType="fitCenter" />
+
+            <ProgressBar
+                android:id="@+id/onboardingQrLoading"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:layout_gravity="center"
+                android:indeterminateTint="@color/brand_petrol_dark" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- PASSO 3: Conectado -->
+    <LinearLayout
+        android:id="@+id/onboardingConnectedContainer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/onboardingCheckIcon"
+            android:layout_width="86dp"
+            android:layout_height="86dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_check_circle_lime" />
+
+        <TextView
+            android:id="@+id/onboardingConnectedTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:fontFamily="sans-serif-black"
+            android:letterSpacing="-0.02"
+            android:text="TV conectada!"
+            android:textColor="@color/brand_ivory"
+            android:textSize="34sp" />
+
+        <TextView
+            android:id="@+id/onboardingConnectedSubtitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Seus 30 dias grátis começaram · abrindo o WiHub..."
+            android:textColor="#CCF7F5EA"
+            android:textSize="15sp" />
+    </LinearLayout>
+</FrameLayout>

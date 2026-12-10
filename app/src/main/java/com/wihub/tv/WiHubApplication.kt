@@ -7,6 +7,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.wihub.tv.billing.BillingManager
 import com.wihub.tv.catalog.CatalogCacheManager
 import com.wihub.tv.network.NetworkModule
 import com.wihub.tv.ui.AcrylicBackdrop
@@ -21,6 +22,7 @@ class WiHubApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         NetworkModule.init(this)
+        BillingManager.init(this)
     }
 
     override fun newImageLoader(): ImageLoader {

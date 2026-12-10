@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/graceBannerRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/grace_banner_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="18dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="10dp"
+    android:visibility="gone">
+
+    <View
+        android:layout_width="9dp"
+        android:layout_height="9dp"
+        android:background="@drawable/lime_dot_bg" />
+
+    <TextView
+        android:id="@+id/graceBannerText"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="16dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:text="Seu período mensal terminou · Apoie com o valor que puder para manter o streaming ativo"
+        android:textColor="@color/brand_ivory"
+        android:textSize="13.5sp" />
+
+    <TextView
+        android:id="@+id/btnGraceSupportNow"
+        android:layout_width="wrap_content"
+        android:layout_height="36dp"
+        android:background="@drawable/hero_primary_pill_bg"
+        android:clickable="true"
+        android:focusable="true"
+        android:fontFamily="sans-serif-black"
+        android:gravity="center"
+        android:paddingStart="18dp"
+        android:paddingEnd="18dp"
+        android:text="Apoiar agora"
+        android:textColor="@color/brand_petrol_dark"
+        android:textSize="13sp" />
+</LinearLayout>

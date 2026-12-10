@@ -15,6 +15,7 @@ import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.wihub.tv.R
+import com.wihub.tv.billing.BillingManager
 import com.wihub.tv.catalog.ReleaseDateUtils
 import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WatchProgressItem
@@ -40,6 +41,7 @@ class UserAreaActivity : WiHubBaseActivity() {
     private lateinit var userSidebar: View
     private lateinit var userBrandWordmark: View
     private lateinit var userAreaSummary: TextView
+    private lateinit var btnUserAccountStatus: TextView
 
     private lateinit var userSideSearch: View
     private lateinit var userSideHome: View
@@ -83,7 +85,15 @@ class UserAreaActivity : WiHubBaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshAccountBadge()
+        BillingManager.syncInBackground(this, force = false)
         loadAllSections()
+    }
+
+    private fun refreshAccountBadge() {
+        if (!::btnUserAccountStatus.isInitialized) return
+        val snap = BillingManager.refreshLocalEvaluation(this)
+        btnUserAccountStatus.text = snap.shortStatusBadge()
     }
 
     override fun onPause() {
@@ -110,6 +120,25 @@ class UserAreaActivity : WiHubBaseActivity() {
                         return true
                     }
                     return super.dispatchKeyEvent(event)
+                }
+
+                if (focused === btnUserAccountStatus) {
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            lastContentFocusView = focused
+                            userSideProfile.requestFocus()
+                            return true
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            val firstRow = listOf(userWatchedRecycler, userFavoritesRecycler, userWatchLaterRecycler)
+                                .firstOrNull { it.visibility == View.VISIBLE && (it.adapter?.itemCount ?: 0) > 0 }
+                            if (firstRow != null) {
+                                (firstRow.findViewHolderForAdapterPosition(0)?.itemView ?: firstRow.getChildAt(0))
+                                    ?.requestFocus()
+                                return true
+                            }
+                        }
+                    }
                 }
 
                 val rv = findParentRecycler(focused)
@@ -149,6 +178,7 @@ class UserAreaActivity : WiHubBaseActivity() {
         if (nextIdx !in visibleRows.indices) {
             if (!down && idx == 0) {
                 userAreaScroll.smoothScrollTo(0, 0)
+                btnUserAccountStatus.requestFocus()
             }
             return true
         }
@@ -197,6 +227,11 @@ class UserAreaActivity : WiHubBaseActivity() {
         userSidebar = findViewById(R.id.userSidebar)
         userBrandWordmark = findViewById(R.id.userBrandWordmark)
         userAreaSummary = findViewById(R.id.userAreaSummary)
+        btnUserAccountStatus = findViewById(R.id.btnUserAccountStatus)
+        FocusAnimator.attach(btnUserAccountStatus, 1.05f)
+        btnUserAccountStatus.setOnClickListener {
+            BillingManager.openAccountOrSupport(this)
+        }
 
         userSideSearch = findViewById(R.id.userSideSearch)
         userSideHome = findViewById(R.id.userSideHome)
@@ -239,14 +274,17 @@ class UserAreaActivity : WiHubBaseActivity() {
         }
         userSideHome.setOnClickListener { finish() }
         userSideMovies.setOnClickListener {
+            if (!BillingManager.ensureStreamingAccess(this)) return@setOnClickListener
             CatalogActivity.launch(this, CatalogActivity.TYPE_MOVIE)
             finish()
         }
         userSideSeries.setOnClickListener {
+            if (!BillingManager.ensureStreamingAccess(this)) return@setOnClickListener
             CatalogActivity.launch(this, CatalogActivity.TYPE_SERIES)
             finish()
         }
         userSideLive.setOnClickListener {
+            if (!BillingManager.ensureStreamingAccess(this)) return@setOnClickListener
             startActivity(Intent(this, LiveGuideActivity::class.java))
             finish()
         }
@@ -309,7 +347,8 @@ class UserAreaActivity : WiHubBaseActivity() {
         userWatchedRecycler.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         userWatchedRecycler.adapter = watchedAdapter
 
-        val onUserPosterClick: (com.wihub.tv.catalog.MediaItemSummary, View) -> Unit = { item, cardView ->
+        val onUserPosterClick: (com.wihub.tv.catalog.MediaItemSummary, View) -> Unit = click@{ item, cardView ->
+            if (!BillingManager.ensureStreamingAccess(this)) return@click
             val playing = inlineTrailers.handOffActiveTrailerForFullscreen(cardView, item)
             if (playing != null) {
                 PlayerActivity.launchTrailer(
@@ -458,6 +497,7 @@ class UserAreaActivity : WiHubBaseActivity() {
     }
 
     private fun resumeOrOpenWatchItem(item: WatchProgressItem) {
+        if (!BillingManager.ensureStreamingAccess(this)) return
         if (item.isCompleted()) {
             MediaDetailActivity.launch(this, item.toMediaSummary())
             return

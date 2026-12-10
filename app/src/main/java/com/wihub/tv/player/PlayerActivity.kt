@@ -45,6 +45,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
 import coil.load
 import com.wihub.tv.R
+import com.wihub.tv.billing.BillingManager
 import com.wihub.tv.catalog.CatalogCacheManager
 import com.wihub.tv.catalog.EpisodeItem
 import com.wihub.tv.catalog.ExternalSubtitle
@@ -271,6 +272,7 @@ class PlayerActivity : WiHubBaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!BillingManager.ensureStreamingAccess(this, finishIfBlocked = true)) return
         setContentView(R.layout.activity_player)
 
         configStore = WiHubConfigStore(this)
@@ -278,6 +280,9 @@ class PlayerActivity : WiHubBaseActivity() {
         watchDb = WatchProgressDatabase.getInstance(this)
 
         isVodMode = intent.getBooleanExtra(EXTRA_IS_VOD, false)
+        if (!isVodMode) {
+            BillingManager.recordLiveTvSession(this)
+        }
         val caps = DeviceCodecCapabilities.inspect(this).also { deviceCaps = it }
         if (isVodMode) {
             val req = SessionHolder.vodRequest

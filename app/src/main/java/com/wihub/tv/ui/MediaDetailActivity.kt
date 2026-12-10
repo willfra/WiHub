@@ -28,6 +28,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
 import coil.load
 import com.wihub.tv.R
+import com.wihub.tv.billing.BillingManager
 import com.wihub.tv.catalog.CatalogCacheManager
 import com.wihub.tv.catalog.EpisodeItem
 import com.wihub.tv.catalog.MediaItemSummary
@@ -134,6 +135,11 @@ class MediaDetailActivity : WiHubBaseActivity() {
         setupSidebar()
         renderSummary(item)
         loadDetailsAndStreams()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!BillingManager.ensureStreamingAccess(this, finishIfBlocked = true)) return
     }
 
     override fun onDestroy() {

@@ -92,6 +92,16 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
+            <!-- Tarja discreta de carência -->
+            <include
+                android:id="@+id/catalogGraceBanner"
+                layout="@layout/view_grace_banner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginEnd="24dp" />
+
             <!-- Bloco de info do Hero Dinamico (atualiza em tempo real ao trocar de card!) -->
             <LinearLayout
                 android:id="@+id/catalogHeroInfo"

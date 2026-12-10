@@ -80,6 +80,23 @@
                         android:textColor="#9AF7F5EA"
                         android:textSize="12.5sp" />
                 </LinearLayout>
+
+                <!-- Badge de status da conta & apoio mensal -->
+                <TextView
+                    android:id="@+id/btnUserAccountStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="16dp"
+                    android:background="@drawable/glass_pill_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:text="Conta WiHub"
+                    android:textColor="@color/brand_lime"
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <!-- 1. ASSISTIDOS E ONDE PAROU -->
