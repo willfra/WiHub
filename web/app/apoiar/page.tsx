@@ -7,7 +7,7 @@ import { isSandboxPaymentMode } from "@/lib/payments/mercadopago";
 import { SupportClient } from "@/components/SupportClient";
 
 const STATUS_LABELS: Record<string, string> = {
-  EXEMPT: "Acesso Vitalício",
+  EXEMPT: "Acesso vitalício",
   TRIAL: "Mês grátis ativo",
   ACTIVE: "Apoiador ativo",
   GRACE_PERIOD: "Período de carência",
@@ -42,16 +42,14 @@ export default async function ApoiarPage(props: { searchParams: Promise<{ t?: st
 
   const status = ent?.computed.status ?? "STREAMING_PAUSED";
   return (
-    <div className="mx-auto max-w-5xl px-5 py-8 sm:px-8">
-      <SupportClient
-        userEmail={user.email}
-        statusLabel={STATUS_LABELS[status] || status}
-        daysRemaining={ent?.computed.daysRemaining ?? 0}
-        graceDaysRemaining={ent?.computed.graceDaysRemaining ?? 0}
-        economy={buildEconomyReport(usage)}
-        sandboxMode={isSandboxPaymentMode()}
-        mpPublicKey={process.env.NEXT_PUBLIC_MERCADOPAGO_PUBLIC_KEY?.trim() || ""}
-      />
-    </div>
+    <SupportClient
+      userEmail={user.email}
+      statusLabel={STATUS_LABELS[status] || status}
+      daysRemaining={ent?.computed.daysRemaining ?? 0}
+      graceDaysRemaining={ent?.computed.graceDaysRemaining ?? 0}
+      economy={buildEconomyReport(usage)}
+      sandboxMode={isSandboxPaymentMode()}
+      mpPublicKey={process.env.NEXT_PUBLIC_MERCADOPAGO_PUBLIC_KEY?.trim() || ""}
+    />
   );
 }

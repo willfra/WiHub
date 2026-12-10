@@ -1,108 +1,382 @@
 @import "tailwindcss";
 
 :root {
-  --bg-deep: #060f0e;
-  --brand-petrol: #102927;
-  --brand-lime: #ddf477;
-  --brand-ivory: #f7f5ea;
+  --bg-deep: #060a0c;
+  --bg-canvas: #070d0e;
+  --petrol: #102927;
+  --ivory: #f7f5ea;
+  --text-secondary: rgba(247, 245, 234, 0.66);
+  --text-tertiary: rgba(247, 245, 234, 0.42);
+  --hairline: rgba(247, 245, 234, 0.10);
+  --hairline-strong: rgba(247, 245, 234, 0.22);
+  --lime: #ddf477;
+  --danger: #ff8a8a;
+
+  /* Exact curves from WiHub Android TV PathInterpolator(0.23, 1, 0.32, 1) & Emil Kowalski */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 * {
   box-sizing: border-box;
 }
 
-html,
+html {
+  background-color: var(--bg-deep);
+  color-scheme: dark;
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   margin: 0;
   padding: 0;
-  background-color: #060f0e;
-  background-image:
-    radial-gradient(ellipse 68% 45% at 72% 8%, rgba(26, 74, 62, 0.45) 0%, rgba(6, 15, 14, 0) 68%),
-    radial-gradient(ellipse 52% 40% at 15% 22%, rgba(16, 48, 43, 0.36) 0%, rgba(6, 15, 14, 0) 65%),
-    linear-gradient(180deg, #071211 0%, #050c0b 52%, #040908 100%);
-  color: var(--brand-ivory);
-  min-height: 100vh;
+  min-height: 100dvh;
+  background-color: var(--bg-deep);
+  color: var(--ivory);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   overflow-x: hidden;
-  transition: background-color 0.25s ease;
 }
 
-html[data-ambient="bright"] body {
-  background-color: #0c1f1d;
-  background-image:
-    radial-gradient(ellipse 75% 50% at 72% 8%, rgba(44, 108, 90, 0.52) 0%, rgba(12, 31, 29, 0) 70%),
-    radial-gradient(ellipse 55% 45% at 16% 24%, rgba(28, 76, 68, 0.45) 0%, rgba(12, 31, 29, 0) 68%),
-    linear-gradient(180deg, #0d2220 0%, #091716 55%, #071211 100%);
+/* ================= OPTICAL TYPOGRAPHY ================= */
+.wihub-display {
+  letter-spacing: -0.034em;
+  line-height: 1.04;
+  font-optical-sizing: auto;
 }
 
-.wihub-card {
-  background: rgba(14, 34, 32, 0.72);
-  border: 1px solid rgba(247, 245, 234, 0.11);
-  backdrop-filter: blur(18px);
-  border-radius: 20px;
+.wihub-heading {
+  letter-spacing: -0.026em;
+  line-height: 1.12;
+  font-optical-sizing: auto;
 }
 
+.wihub-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.wihub-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.11em;
+  color: var(--text-secondary);
+}
+
+.wihub-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--lime);
+  flex-shrink: 0;
+}
+
+/* ================= BUTTONS (ZERO PILLS, ZERO NEON) ================= */
 .wihub-btn-primary {
-  background: var(--brand-lime);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background-color: var(--lime);
   color: #081413;
-  font-weight: 800;
-  border-radius: 12px;
-  transition: transform 0.16s ease, filter 0.16s ease, box-shadow 0.16s ease;
-  box-shadow: 0 10px 28px -10px rgba(221, 244, 119, 0.5);
+  font-weight: 700;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 150ms ease,
+    opacity 150ms ease;
 }
 
-.wihub-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.05);
-  transform: translateY(-1px);
-  box-shadow: 0 14px 32px -10px rgba(221, 244, 119, 0.65);
+.wihub-btn-primary:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .wihub-btn-primary:disabled {
-  opacity: 0.55;
+  opacity: 0.42;
   cursor: not-allowed;
 }
 
 .wihub-btn-ghost {
-  background: rgba(247, 245, 234, 0.06);
-  color: var(--brand-ivory);
-  border: 1px solid rgba(247, 245, 234, 0.15);
-  border-radius: 12px;
-  transition: background 0.16s ease, border-color 0.16s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background-color: rgba(247, 245, 234, 0.055);
+  color: var(--ivory);
+  font-weight: 600;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    opacity 150ms ease;
 }
 
-.wihub-btn-ghost:hover:not(:disabled) {
-  background: rgba(247, 245, 234, 0.12);
-  border-color: rgba(247, 245, 234, 0.25);
+.wihub-btn-ghost:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
+.wihub-btn-ghost:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.wihub-link-arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ivory);
+  font-weight: 600;
+  transition: color 150ms ease;
+}
+
+.wihub-link-arrow svg {
+  transition: transform 180ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .wihub-btn-primary:hover:not(:disabled) {
+    background-color: #e7f893;
+  }
+  .wihub-btn-ghost:hover:not(:disabled) {
+    background-color: rgba(247, 245, 234, 0.10);
+    border-color: var(--hairline-strong);
+  }
+  .wihub-link-arrow:hover {
+    color: var(--lime);
+  }
+  .wihub-link-arrow:hover svg {
+    transform: translateX(4px);
+  }
+}
+
+/* ================= OPEN EDITORIAL INPUTS (ZERO BOXES) ================= */
+.wihub-input-line,
 .wihub-input {
-  background: rgba(6, 15, 14, 0.76);
-  border: 1px solid rgba(247, 245, 234, 0.16);
-  color: var(--brand-ivory);
-  border-radius: 12px;
-  padding: 12px 14px;
   width: 100%;
-  outline: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid rgba(247, 245, 234, 0.18);
+  border-radius: 0;
+  padding: 11px 0;
+  color: var(--ivory);
   font-size: 16px;
+  line-height: 1.35;
+  outline: none;
+  transition: border-color 160ms var(--ease-out);
 }
 
+.wihub-input-line::placeholder,
+.wihub-input::placeholder {
+  color: rgba(247, 245, 234, 0.30);
+}
+
+.wihub-input-line:focus,
 .wihub-input:focus {
-  border-color: var(--brand-lime);
-  box-shadow: 0 0 0 3px rgba(221, 244, 119, 0.18);
+  border-bottom-color: var(--lime);
 }
 
-.wihub-tv-frame {
-  background: linear-gradient(160deg, #272f2e 0%, #0d1211 45%, #1d2524 100%);
-  box-shadow:
-    0 34px 72px -16px rgba(0, 0, 0, 0.88),
-    0 0 0 1px rgba(247, 245, 234, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+/* ================= NATIVE SWITCH (MATCHES APP WEB PANEL) ================= */
+.wihub-switch {
+  position: relative;
+  display: inline-block;
+  width: 46px;
+  height: 26px;
+  flex-shrink: 0;
+  touch-action: manipulation;
 }
 
-.wihub-phone-frame {
-  background: linear-gradient(155deg, #2e3736 0%, #0b1110 42%, #242d2c 100%);
+.wihub-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.wihub-switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: rgba(247, 245, 234, 0.14);
+  border: 1px solid rgba(247, 245, 234, 0.10);
+  transition: background-color 180ms var(--ease-out), border-color 180ms var(--ease-out);
+  cursor: pointer;
+}
+
+.wihub-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ivory);
+  transition: transform 200ms var(--ease-out), background-color 180ms var(--ease-out);
+}
+
+.wihub-switch input:checked + .wihub-switch-track {
+  background-color: var(--lime);
+  border-color: var(--lime);
+}
+
+.wihub-switch input:checked + .wihub-switch-track::after {
+  transform: translateX(20px);
+  background-color: #081413;
+}
+
+.wihub-switch input:disabled + .wihub-switch-track {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* ================= FEATHERED ARTWORK MASKS (LIKE APP HERO) ================= */
+@media (min-width: 1024px) {
+  .wihub-feather-split {
+    -webkit-mask-image: linear-gradient(to right, #000 58%, rgba(0, 0, 0, 0.72) 80%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 58%, rgba(0, 0, 0, 0.72) 80%, transparent 100%);
+  }
+}
+
+@media (max-width: 1023px) {
+  .wihub-feather-split {
+    -webkit-mask-image: linear-gradient(to bottom, #000 45%, rgba(0, 0, 0, 0.65) 78%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 45%, rgba(0, 0, 0, 0.65) 78%, transparent 100%);
+  }
+}
+
+.wihub-feather-ambient {
+  -webkit-mask-image: radial-gradient(ellipse 80% 72% at 65% 38%, #000 28%, rgba(0, 0, 0, 0.45) 66%, transparent 100%);
+  mask-image: radial-gradient(ellipse 80% 72% at 65% 38%, #000 28%, rgba(0, 0, 0, 0.45) 66%, transparent 100%);
+}
+
+.wihub-feather-horizon {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.85) 28%, rgba(0, 0, 0, 0.85) 74%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.85) 28%, rgba(0, 0, 0, 0.85) 74%, transparent 100%);
+}
+
+/* ================= CHOREOGRAPHY & REVEALS ================= */
+@keyframes wihubEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes wihubArtSettle {
+  from {
+    opacity: 0;
+    transform: scale(1.035);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.wihub-art-enter {
+  animation: wihubArtSettle 680ms var(--ease-out) both;
+}
+
+.wihub-enter-1 {
+  animation: wihubEnter 320ms var(--ease-out) 0ms both;
+}
+.wihub-enter-2 {
+  animation: wihubEnter 320ms var(--ease-out) 50ms both;
+}
+.wihub-enter-3 {
+  animation: wihubEnter 320ms var(--ease-out) 95ms both;
+}
+.wihub-enter-4 {
+  animation: wihubEnter 320ms var(--ease-out) 135ms both;
+}
+
+.wihub-reveal {
+  opacity: 0;
+  transform: translateY(14px);
+  transition:
+    opacity 420ms var(--ease-out),
+    transform 420ms var(--ease-out);
+}
+
+.wihub-reveal[data-visible="true"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.wihub-swap-stage {
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 220ms var(--ease-out),
+    filter 200ms ease;
+}
+
+.wihub-swap-stage[data-swapping="true"] {
+  opacity: 0.45;
+  transform: scale(0.988);
+  filter: blur(2.5px);
+}
+
+/* ================= TV HARDWARE FRAME (MATTE ANODIZED, ZERO NEON) ================= */
+.wihub-tv-bezel {
+  background: linear-gradient(160deg, #232a29 0%, #0b0f0f 48%, #1a201f 100%);
   box-shadow:
-    0 28px 60px -14px rgba(0, 0, 0, 0.85),
-    0 0 0 1px rgba(255, 255, 255, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    0 36px 80px -20px rgba(0, 0, 0, 0.92),
+    0 0 0 1px rgba(247, 245, 234, 0.09);
+}
+
+/* ================= REDUCED MOTION & TRANSPARENCY ================= */
+@media (prefers-reduced-motion: reduce) {
+  .wihub-enter-1,
+  .wihub-enter-2,
+  .wihub-enter-3,
+  .wihub-enter-4,
+  .wihub-art-enter {
+    animation: wihubFadeOnly 180ms ease both !important;
+  }
+  .wihub-reveal {
+    transform: none !important;
+    transition: opacity 180ms ease !important;
+  }
+  .wihub-swap-stage {
+    transform: none !important;
+    filter: none !important;
+  }
+  .wihub-btn-primary:active:not(:disabled),
+  .wihub-btn-ghost:active:not(:disabled) {
+    transform: none !important;
+  }
+}
+
+@keyframes wihubFadeOnly {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .wihub-chrome-bar {
+    background-color: #080e10 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }

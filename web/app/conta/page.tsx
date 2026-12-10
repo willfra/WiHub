@@ -5,7 +5,7 @@ import { getUserEntitlement, MAX_DEVICES_PER_USER } from "@/lib/entitlement";
 import { AccountClient } from "@/components/AccountClient";
 
 const STATUS_LABELS: Record<string, string> = {
-  EXEMPT: "Acesso Vitalício",
+  EXEMPT: "Acesso vitalício",
   TRIAL: "Mês grátis ativo",
   ACTIVE: "Apoiador ativo",
   GRACE_PERIOD: "Período de carência",
@@ -38,31 +38,31 @@ export default async function ContaPage() {
 
   const status = ent?.computed.status ?? "STREAMING_PAUSED";
   return (
-    <div className="mx-auto max-w-5xl px-5 py-8 sm:px-8">
-      <AccountClient
-        userEmail={user.email}
-        statusLabel={STATUS_LABELS[status] || status}
-        daysRemaining={ent?.computed.daysRemaining ?? 0}
-        graceDaysRemaining={ent?.computed.graceDaysRemaining ?? 0}
-        activeUntilIso={ent?.computed.activeUntilMs ? new Date(ent.computed.activeUntilMs).toISOString() : null}
-        autoRenewEnabled={ent?.autoRenewEnabled ?? false}
-        autoRenewAmountCents={ent?.autoRenewAmountCents ?? null}
-        maxDevices={MAX_DEVICES_PER_USER}
-        devices={devices.map((d) => ({
-          id: String(d.id),
-          device_name: String(d.device_name),
-          app_version: String(d.app_version ?? ""),
-          last_seen_at: String(d.last_seen_at),
-        }))}
-        payments={payments.map((p) => ({
-          id: String(p.id),
-          method: String(p.method),
-          amount_cents: Number(p.amount_cents),
-          status: String(p.status),
-          days_granted: Number(p.days_granted),
-          created_at: String(p.created_at),
-        }))}
-      />
-    </div>
+    <AccountClient
+      userEmail={user.email}
+      statusLabel={STATUS_LABELS[status] || status}
+      daysRemaining={ent?.computed.daysRemaining ?? 0}
+      graceDaysRemaining={ent?.computed.graceDaysRemaining ?? 0}
+      activeUntilIso={
+        ent?.computed.activeUntilMs ? new Date(ent.computed.activeUntilMs).toISOString() : null
+      }
+      autoRenewEnabled={ent?.autoRenewEnabled ?? false}
+      autoRenewAmountCents={ent?.autoRenewAmountCents ?? null}
+      maxDevices={MAX_DEVICES_PER_USER}
+      devices={devices.map((d) => ({
+        id: String(d.id),
+        device_name: String(d.device_name),
+        app_version: String(d.app_version ?? ""),
+        last_seen_at: String(d.last_seen_at),
+      }))}
+      payments={payments.map((p) => ({
+        id: String(p.id),
+        method: String(p.method),
+        amount_cents: Number(p.amount_cents),
+        status: String(p.status),
+        days_granted: Number(p.days_granted),
+        created_at: String(p.created_at),
+      }))}
+    />
   );
 }
