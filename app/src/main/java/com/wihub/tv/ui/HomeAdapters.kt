@@ -71,12 +71,15 @@ object FocusAnimator {
         popover: View,
         scrim: View,
         anchorView: View? = null,
-        spotlightRadiusDp: Float? = null
+        spotlightRadiusDp: Float? = null,
+        skipBlurCapture: Boolean = false
     ) {
         // Capture real live screen content behind the popover BEFORE showing scrim/popover, blurring off Main
-        AcrylicBackdrop.captureWindowBlurOffMain(popover.rootView, excludeViews = listOf(popover, scrim)) {
-            if (popover.isAttachedToWindow && popover.visibility == View.VISIBLE) {
-                popover.invalidate()
+        if (!skipBlurCapture) {
+            AcrylicBackdrop.captureWindowBlurOffMain(popover.rootView, excludeViews = listOf(popover, scrim)) {
+                if (popover.isAttachedToWindow && popover.visibility == View.VISIBLE) {
+                    popover.invalidate()
+                }
             }
         }
 
@@ -425,7 +428,7 @@ class AppsAdapter(
             }
             override fun areContentsTheSame(oldPos: Int, newPos: Int): Boolean {
                 val oldIsShowAll = oldHasShowAll && oldPos == oldSmart.size + oldApps.size
-                if (oldIsShowAll) return oldHiddenCount == nextHiddenCount
+                if (oldIsShowAll) return true
                 val oldIsSmart = oldPos < oldSmart.size
                 return if (oldIsSmart) {
                     oldSmart[oldPos] == newSmartDevices[newPos]
@@ -514,8 +517,7 @@ class AppsAdapter(
             }
             TYPE_SHOW_ALL -> {
                 val v = inflater.inflate(R.layout.item_app_show_all_card, parent, false)
-                RoundedOutline.apply(v, 14f)
-                FocusAnimator.attach(v, 1.06f)
+                FocusAnimator.attach(v, 1.07f)
                 v.setOnClickListener {
                     if (reorderingPackage == null) {
                         onShowAllClick?.invoke()
@@ -564,7 +566,6 @@ class AppsAdapter(
         }
 
         if (holder is ShowAllHolder) {
-            holder.subtitle.text = if (hiddenCount == 1) "+1 oculto" else "+$hiddenCount ocultos"
             val isReordering = reorderingPackage != null
             holder.itemView.alpha = if (isReordering) 0.35f else 1f
             holder.itemView.isFocusable = !isReordering
@@ -613,9 +614,7 @@ class AppsAdapter(
         val subtitle: TextView = v.findViewById(R.id.smartDeviceSubtitle)
     }
 
-    class ShowAllHolder(v: View) : RecyclerView.ViewHolder(v) {
-        val subtitle: TextView = v.findViewById(R.id.showAllSubtitle)
-    }
+    class ShowAllHolder(v: View) : RecyclerView.ViewHolder(v)
 
     companion object {
         private const val TYPE_SMART = 0
@@ -801,7 +800,7 @@ class InputsAdapter(
             lp.bottomMargin = (8 * parent.resources.displayMetrics.density).toInt()
             v.layoutParams = lp
         }
-        FocusAnimator.attach(v, 1.04f)
+        FocusAnimator.attach(v, if (matchParentWidth) 1.025f else 1.04f)
         return Holder(v)
     }
 

@@ -982,13 +982,13 @@ class InlineTrailerController(
 
         // Longer dwell times so clicking a card to start the movie is always #1 priority,
         // while still pre-buffering silently so the video appears ALREADY loaded!
-        private const val HERO_RESOLVE_DELAY_MS = 1_800L
-        private const val HERO_PREBUFFER_DELAY_MS = 2_600L
-        private const val HERO_DWELL_MS = 4_200L
+        private const val HERO_RESOLVE_DELAY_MS = 1_000L
+        private const val HERO_PREBUFFER_DELAY_MS = 1_600L
+        private const val HERO_DWELL_MS = 2_600L
 
-        private const val CARD_RESOLVE_DELAY_MS = 1_400L
-        private const val CARD_PREBUFFER_DELAY_MS = 2_000L
-        private const val CARD_EXPAND_DWELL_MS = 3_200L
+        private const val CARD_RESOLVE_DELAY_MS = 800L
+        private const val CARD_PREBUFFER_DELAY_MS = 1_250L
+        private const val CARD_EXPAND_DWELL_MS = 2_000L
 
         private const val PREVIEW_VOLUME = 0.72f
         private const val PREVIEW_UA =

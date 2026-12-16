@@ -21,6 +21,11 @@ import java.net.URLEncoder
  */
 class AddonCatalogClient {
 
+    data class GenreSpec(
+        val labelPt: String,
+        val apiGenre: String
+    )
+
     private val client: OkHttpClient
         get() = NetworkModule.catalogClient
 
@@ -54,9 +59,26 @@ class AddonCatalogClient {
         genre: String,
         manifestUrl: String = CINEMETA_MANIFEST,
         limit: Int = 18
+    ): List<MediaItemSummary> = fetchGenreCatalogPage(
+        type = type,
+        catalogId = "top",
+        genre = genre,
+        skip = 0,
+        manifestUrl = manifestUrl,
+        limit = limit
+    )
+
+    suspend fun fetchGenreCatalogPage(
+        type: String,
+        catalogId: String = "top", // "top" or "imdbRating"
+        genre: String,
+        skip: Int = 0,
+        manifestUrl: String = CINEMETA_MANIFEST,
+        limit: Int = 50
     ): List<MediaItemSummary> = withContext(Dispatchers.IO) {
         val encoded = URLEncoder.encode(genre.trim(), "UTF-8").replace("+", "%20")
-        val url = endpointUrl(manifestUrl, "catalog/$type/top/genre=$encoded.json")
+        val extra = if (skip > 0) "genre=$encoded&skip=$skip" else "genre=$encoded"
+        val url = endpointUrl(manifestUrl, "catalog/$type/$catalogId/$extra.json")
         val body = getJson(url) ?: return@withContext emptyList()
         CatalogAggregator.deduplicate(parseCatalogJson(body, type, manifestUrl)).take(limit)
     }
@@ -210,6 +232,81 @@ class AddonCatalogClient {
         val url = endpointUrl(manifestUrl, "catalog/$type/top/search=$encoded.json")
         val body = getJson(url) ?: return@withContext emptyList()
         CatalogAggregator.deduplicate(parseCatalogJson(body, type, manifestUrl)).take(limit)
+    }
+
+    suspend fun searchFenixCatalog(
+        type: String,
+        query: String,
+        manifestUrl: String = FENIXFLIX_MANIFEST,
+        limit: Int = 16
+    ): List<MediaItemSummary> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        val encoded = URLEncoder.encode(clean, "UTF-8").replace("+", "%20")
+        val url = endpointUrl(manifestUrl, "catalog/$type/busca_fenix/search=$encoded.json")
+        val body = getJson(url) ?: return@withContext emptyList()
+        CatalogAggregator.deduplicate(parseCatalogJson(body, type, manifestUrl)).take(limit)
+    }
+
+    /**
+     * Multi-source search combining FenixFlix `busca_fenix` (guaranteed playable sources +
+     * PT-BR titles + TMDB artwork) with Cinemeta (strictly filtered for valid artwork and IMDb rating).
+     */
+    suspend fun searchAllSources(
+        query: String,
+        addons: List<AddonConfig> = emptyList(),
+        limit: Int = 24
+    ): List<MediaItemSummary> = coroutineScope {
+        val clean = query.trim()
+        if (clean.length < 2) return@coroutineScope emptyList()
+
+        val fenixManifest = addons.firstOrNull {
+            it.enabled && it.manifestUrl.contains("fenixflix", ignoreCase = true)
+        }?.manifestUrl ?: FENIXFLIX_MANIFEST
+
+        val fenixMoviesDef = async {
+            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                searchFenixCatalog("movie", clean, fenixManifest, limit = 16)
+            }.orEmpty()
+        }
+        val fenixSeriesDef = async {
+            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                searchFenixCatalog("series", clean, fenixManifest, limit = 16)
+            }.orEmpty()
+        }
+        val cinemetaMoviesDef = async {
+            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                searchCatalog("movie", clean, CINEMETA_MANIFEST, limit = 20)
+            }.orEmpty()
+        }
+        val cinemetaSeriesDef = async {
+            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                searchCatalog("series", clean, CINEMETA_MANIFEST, limit = 20)
+            }.orEmpty()
+        }
+
+        val fenixHits = fenixMoviesDef.await() + fenixSeriesDef.await()
+        val rawCinemetaHits = cinemetaMoviesDef.await() + cinemetaSeriesDef.await()
+
+        val verified = ArrayList<MediaItemSummary>(fenixHits.size + 4)
+        verified.addAll(fenixHits)
+
+        val catalogOnly = ArrayList<MediaItemSummary>(rawCinemetaHits.size)
+        rawCinemetaHits.forEach { item ->
+            val cachedPt = CatalogCacheManager.getCachedMeta(item.type, item.id)
+            if (cachedPt != null && cachedPt.sourceManifestUrl.contains("fenixflix", ignoreCase = true)) {
+                verified.add(CatalogCacheManager.mergePreferPortuguese(item, cachedPt))
+            } else {
+                catalogOnly.add(item)
+            }
+        }
+
+        SearchResultRanker.rankAndFilter(
+            query = clean,
+            verifiedSourceHits = verified,
+            catalogHits = catalogOnly,
+            limit = limit
+        )
     }
 
     suspend fun fetchMeta(
@@ -384,6 +481,29 @@ class AddonCatalogClient {
             "war" to "Guerra",
             "western" to "Faroeste"
         )
+
+        val CANONICAL_GENRES: List<GenreSpec> = listOf(
+            GenreSpec("Ação", "Action"),
+            GenreSpec("Aventura", "Adventure"),
+            GenreSpec("Animação", "Animation"),
+            GenreSpec("Comédia", "Comedy"),
+            GenreSpec("Crime", "Crime"),
+            GenreSpec("Documentário", "Documentary"),
+            GenreSpec("Drama", "Drama"),
+            GenreSpec("Família", "Family"),
+            GenreSpec("Fantasia", "Fantasy"),
+            GenreSpec("Ficção Científica", "Sci-Fi"),
+            GenreSpec("Guerra", "War"),
+            GenreSpec("História", "History"),
+            GenreSpec("Mistério", "Mystery"),
+            GenreSpec("Romance", "Romance"),
+            GenreSpec("Suspense", "Thriller"),
+            GenreSpec("Terror", "Horror"),
+            GenreSpec("Faroeste", "Western")
+        )
+
+        fun findGenreSpecByLabel(labelPt: String): GenreSpec? =
+            CANONICAL_GENRES.firstOrNull { it.labelPt.equals(labelPt.trim(), ignoreCase = true) }
 
         fun translateGenrePt(genre: String): String {
             return GENRE_PT[genre.trim().lowercase()] ?: genre.trim()

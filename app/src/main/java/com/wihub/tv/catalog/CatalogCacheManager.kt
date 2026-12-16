@@ -103,6 +103,7 @@ object CatalogCacheManager {
         }
     }
     private val inFlightEnrich = ConcurrentHashMap<String, Deferred<MediaItemSummary>>()
+    private val categoryHubCache = ConcurrentHashMap<String, List<CachedShelf>>()
 
     private val diskLoadLock = Any()
 
@@ -129,6 +130,35 @@ object CatalogCacheManager {
         synchronized(ptCacheLock) {
             return ptMetaCache[key]
         }
+    }
+
+    /**
+     * Fast 0ms in-memory title lookup across loaded Home, Movies, Series, and PT-BR caches
+     * so Search autocomplete suggestions appear on the very first keystroke.
+     */
+    fun getLocalTitleSuggestions(query: String, limit: Int = 12): List<String> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        val titles = LinkedHashSet<String>()
+        _homeFlow.value?.let { h ->
+            h.hero?.name?.let { titles.add(it) }
+            h.popularMovies.forEach { titles.add(it.name) }
+            h.popularSeries.forEach { titles.add(it.name) }
+            h.recentMixed.forEach { titles.add(it.name) }
+            h.yearReleases.forEach { titles.add(it.name) }
+            h.topRated.forEach { titles.add(it.name) }
+            h.upcoming.forEach { titles.add(it.name) }
+        }
+        _moviesFlow.value?.shelves?.forEach { sh -> sh.items.forEach { titles.add(it.name) } }
+        _seriesFlow.value?.shelves?.forEach { sh -> sh.items.forEach { titles.add(it.name) } }
+        synchronized(ptCacheLock) {
+            ptMetaCache.values.forEach { titles.add(it.name) }
+        }
+        return SearchResultRanker.buildAutocompleteSuggestions(
+            query = clean,
+            localTitles = titles.toList(),
+            limit = limit
+        )
     }
 
     fun putCachedMeta(item: MediaItemSummary) {
@@ -161,6 +191,7 @@ object CatalogCacheManager {
      * Should only be invoked at TRIM_MEMORY_BACKGROUND or above (or onLowMemory).
      */
     fun trimMemory() {
+        categoryHubCache.clear()
         synchronized(ptCacheLock) {
             ptNegativeCache.clear()
             while (ptMetaCache.size > 150) {
@@ -707,6 +738,195 @@ object CatalogCacheManager {
         } finally {
             genresMutex.unlock()
         }
+    }
+
+    /**
+     * Pure, JVM-testable builder that turns multi-page genre catalogs + cached year/recent matches
+     * into a rich multi-row Category Hub (Populares, Lançamentos, Mais bem avaliados, Explorar,
+     * Mais títulos, Acervo) so picking a genre like "Drama" reveals the full catalog for that genre.
+     */
+    fun buildCategoryHubShelves(
+        labelPt: String,
+        popularPage1: List<MediaItemSummary>,
+        popularPage2: List<MediaItemSummary> = emptyList(),
+        topRatedPage: List<MediaItemSummary> = emptyList(),
+        cachedGenreMatches: List<MediaItemSummary> = emptyList(),
+        targetYear: Int = CatalogAggregator.currentYear(),
+        nowMs: Long = System.currentTimeMillis()
+    ): List<CachedShelf> {
+        fun cleanReleased(list: List<MediaItemSummary>): List<MediaItemSummary> =
+            CatalogAggregator.deduplicate(list).filter {
+                !it.isUpcoming(nowMs) && (it.posterUrl.isNotBlank() || it.backgroundUrl.isNotBlank())
+            }
+
+        val pop1 = cleanReleased(popularPage1)
+        val pop2 = cleanReleased(popularPage2)
+        val topRated = cleanReleased(topRatedPage)
+        val cachedMatches = cleanReleased(cachedGenreMatches)
+
+        val fullPool = CatalogAggregator.deduplicate(pop1 + pop2 + topRated + cachedMatches)
+        if (fullPool.isEmpty()) return emptyList()
+
+        val shelves = mutableListOf<CachedShelf>()
+        val usedInPrimaryAndExplore = HashSet<String>()
+
+        fun keyOf(item: MediaItemSummary): String = item.id.trim().lowercase().ifEmpty {
+            CatalogAggregator.normalizeTitleKey(item.name, item.type)
+        }
+
+        // 1. Populares na categoria
+        val popularRow = CatalogAggregator.deduplicate(pop1 + pop2 + cachedMatches).take(18)
+        if (popularRow.isNotEmpty()) {
+            shelves.add(CachedShelf("Populares em $labelPt", popularRow))
+            popularRow.forEach { usedInPrimaryAndExplore.add(keyOf(it)) }
+        }
+
+        // 2. Lançamentos na categoria (ano atual; complementa com ano anterior se escasso)
+        val releasePool = CatalogAggregator.deduplicate(cachedMatches + pop1 + pop2 + topRated)
+        val exactYear = releasePool.filter { it.releaseYearInt() == targetYear }
+        val recentCandidates = if (exactYear.size >= 8) {
+            exactYear
+        } else {
+            releasePool.filter { it.releaseYearInt() >= targetYear - 1 }
+        }
+        val releasesRow = recentCandidates
+            .sortedWith(
+                compareByDescending<MediaItemSummary> { it.releaseYearInt() == targetYear }
+                    .thenByDescending { it.releaseYearInt() }
+                    .thenByDescending { it.numericImdbRating() }
+            )
+            .take(18)
+        if (releasesRow.isNotEmpty()) {
+            shelves.add(CachedShelf("Lançamentos em $labelPt", releasesRow, showRankBadges = true))
+            releasesRow.forEach { usedInPrimaryAndExplore.add(keyOf(it)) }
+        }
+
+        // 3. Mais bem avaliados na categoria
+        val ratedRow = CatalogAggregator.deduplicate(topRated + pop1 + pop2 + cachedMatches)
+            .filter { it.numericImdbRating() > 0.0 }
+            .sortedWith(
+                compareByDescending<MediaItemSummary> { it.numericImdbRating() }
+                    .thenByDescending { it.releaseYearInt() }
+            )
+            .take(18)
+        if (ratedRow.isNotEmpty()) {
+            shelves.add(CachedShelf("Mais bem avaliados em $labelPt", ratedRow))
+        }
+
+        // 4+. Fileiras adicionais para explorar todo o acervo da categoria sem repetir Populares/Lançamentos
+        val remaining = fullPool.filter { keyOf(it) !in usedInPrimaryAndExplore }
+        val exploreTitles = listOf(
+            "Explorar $labelPt",
+            "Mais títulos em $labelPt",
+            "Acervo de $labelPt"
+        )
+        var offset = 0
+        for (rowTitle in exploreTitles) {
+            if (offset >= remaining.size) break
+            val chunk = remaining.subList(offset, (offset + 18).coerceAtMost(remaining.size))
+            if (chunk.size >= 6 || (shelves.size < 3 && chunk.isNotEmpty())) {
+                shelves.add(CachedShelf(rowTitle, chunk))
+            }
+            offset += 18
+        }
+
+        return shelves
+    }
+
+    /**
+     * Instant 0ms preview shelves for a selected genre derived purely from already-loaded shelves.
+     */
+    fun buildInstantCategoryPreviewShelves(
+        spec: AddonCatalogClient.GenreSpec,
+        allShelves: List<CachedShelf>
+    ): List<CachedShelf> {
+        val matchingDirectShelf = allShelves.firstOrNull {
+            it.title.equals(spec.labelPt, ignoreCase = true) ||
+                it.title.contains(spec.labelPt, ignoreCase = true)
+        }?.items.orEmpty()
+        val matchingAcrossShelves = allShelves.flatMap { shelf ->
+            shelf.items.filter { item ->
+                item.genres.any { g ->
+                    g.equals(spec.labelPt, ignoreCase = true) || g.equals(spec.apiGenre, ignoreCase = true)
+                }
+            }
+        }
+        return buildCategoryHubShelves(
+            labelPt = spec.labelPt,
+            popularPage1 = matchingDirectShelf,
+            cachedGenreMatches = matchingAcrossShelves
+        )
+    }
+
+    /**
+     * Returns cached or freshly fetched multi-row Category Hub shelves for [spec] (e.g. Drama),
+     * combining Cinemeta `top` (page 1 & page 2), `imdbRating`, and locally cached genre items.
+     */
+    suspend fun getOrFetchCategoryHubShelves(
+        type: String,
+        spec: AddonCatalogClient.GenreSpec,
+        localShelves: List<CachedShelf> = emptyList()
+    ): List<CachedShelf> {
+        val cacheKey = "${type.lowercase()}:${spec.apiGenre.lowercase()}"
+        categoryHubCache[cacheKey]?.takeIf { it.isNotEmpty() }?.let { return it }
+
+        val (pop1, pop2, topRated) = coroutineScope {
+            val p1Def = async {
+                withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                    addonClient.fetchGenreCatalogPage(type, "top", spec.apiGenre, skip = 0, limit = 50)
+                }.orEmpty()
+            }
+            val p2Def = async {
+                withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                    addonClient.fetchGenreCatalogPage(type, "top", spec.apiGenre, skip = 50, limit = 50)
+                }.orEmpty()
+            }
+            val ratedDef = async {
+                withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                    addonClient.fetchGenreCatalogPage(type, "imdbRating", spec.apiGenre, skip = 0, limit = 50)
+                }.orEmpty()
+            }
+            Triple(p1Def.await(), p2Def.await(), ratedDef.await())
+        }
+
+        val localMatches = localShelves.flatMap { shelf ->
+            if (shelf.title.equals(spec.labelPt, ignoreCase = true)) {
+                shelf.items
+            } else {
+                shelf.items.filter { item ->
+                    item.genres.any { g ->
+                        g.equals(spec.labelPt, ignoreCase = true) || g.equals(spec.apiGenre, ignoreCase = true)
+                    }
+                }
+            }
+        }
+
+        val initialShelves = buildCategoryHubShelves(
+            labelPt = spec.labelPt,
+            popularPage1 = applyCachedPtOnly(pop1),
+            popularPage2 = applyCachedPtOnly(pop2),
+            topRatedPage = applyCachedPtOnly(topRated),
+            cachedGenreMatches = applyCachedPtOnly(localMatches)
+        )
+        if (initialShelves.isEmpty()) return emptyList()
+
+        // Translate the first visible items within a tight 1.8s budget so top rows show PT-BR metadata
+        val toTranslate = initialShelves.take(3)
+            .flatMap { it.items.take(8) }
+            .distinctBy { metaKey(it.type, it.id) }
+            .filter { needsPortugueseNetworkFetch(it) }
+            .take(18)
+        if (toTranslate.isNotEmpty()) {
+            withTimeoutOrNull(1_800L) {
+                translateListToPortuguese(toTranslate)
+            }
+        }
+
+        val finalShelves = initialShelves.map { shelf ->
+            shelf.copy(items = applyCachedPtOnly(shelf.items))
+        }
+        categoryHubCache[cacheKey] = finalShelves
+        return finalShelves
     }
 
     private fun extractExistingGenreShelves(snap: MediaCatalogSnapshot?): List<CachedShelf> {

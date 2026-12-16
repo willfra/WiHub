@@ -122,13 +122,13 @@
                 android:textSize="13.5sp" />
         </LinearLayout>
 
-        <!-- Historico de pesquisas recentes + botao discreto de limpar -->
+        <!-- Historico de pesquisas recentes (e sugestoes de autocomplete ao digitar) -->
         <LinearLayout
             android:id="@+id/searchHistorySection"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginStart="14dp"
-            android:layout_marginBottom="4dp"
+            android:layout_marginBottom="8dp"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:orientation="vertical"
@@ -143,6 +143,7 @@
                 android:orientation="horizontal">
 
                 <TextView
+                    android:id="@+id/searchContextTitle"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -170,26 +171,13 @@
             <com.wihub.tv.ui.FadingEdgeRecyclerView
                 android:id="@+id/searchHistoryRecycler"
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
+                android:layout_height="42dp"
                 android:clipChildren="false"
                 android:clipToPadding="false"
                 android:overScrollMode="never"
                 android:paddingTop="4dp"
                 android:paddingBottom="4dp" />
         </LinearLayout>
-
-        <!-- Sugestoes rapidas em 1 clique (sem fundo de card) -->
-        <com.wihub.tv.ui.FadingEdgeRecyclerView
-            android:id="@+id/searchSuggestionsRecycler"
-            android:layout_width="match_parent"
-            android:layout_height="42dp"
-            android:layout_marginStart="10dp"
-            android:layout_marginBottom="6dp"
-            android:clipChildren="false"
-            android:clipToPadding="false"
-            android:overScrollMode="never"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp" />
 
         <TextView
             android:id="@+id/searchStatus"

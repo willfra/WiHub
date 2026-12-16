@@ -28,6 +28,7 @@ import coil.load
 import com.wihub.tv.R
 import com.wihub.tv.billing.BillingManager
 import com.wihub.tv.billing.GraceBannerController
+import com.wihub.tv.catalog.AddonCatalogClient
 import com.wihub.tv.catalog.CachedShelf
 import com.wihub.tv.catalog.CatalogAggregator
 import com.wihub.tv.catalog.CatalogCacheManager
@@ -90,9 +91,11 @@ class CatalogActivity : WiHubBaseActivity() {
 
     private var mediaType: String = TYPE_MOVIE
     private var allShelves: List<CachedShelf> = emptyList()
+    private var activeCategoryShelves: List<CachedShelf>? = null
     private var selectedGenreFilter: String = FILTER_ALL
     private var sortMode: MediaSortMode = MediaSortMode.DEFAULT
     private var observeJob: Job? = null
+    private var categoryHubJob: Job? = null
     private var heroUpdateJob: Job? = null
     private var heroImageJob: Job? = null
     private var currentHeroId: String = ""
@@ -172,6 +175,7 @@ class CatalogActivity : WiHubBaseActivity() {
         sidebarWidthAnimator?.cancel()
         heroImageJob?.cancel()
         heroUpdateJob?.cancel()
+        categoryHubJob?.cancel()
         observeJob?.cancel()
         uiScope.cancel()
         super.onDestroy()
@@ -588,7 +592,7 @@ class CatalogActivity : WiHubBaseActivity() {
             shelfScrollStates.clear()
             lastContentFocusTarget = null
             cancelVerticalFocusTransition()
-            applyGenreFilterAndSort(preserveFocus = false)
+            selectCategoryFilter(filterTitle)
             closeCategoryOverlay(focusShelves = true)
         }
         catalogCategoryGrid.layoutManager = LinearLayoutManager(this)
@@ -724,6 +728,8 @@ class CatalogActivity : WiHubBaseActivity() {
     private fun bindCatalogType(type: String) {
         mediaType = type
         selectedGenreFilter = FILTER_ALL
+        activeCategoryShelves = null
+        categoryHubJob?.cancel()
         btnCatalogCategory.text = "Categoria: $FILTER_ALL ▾"
         sortMode = MediaSortMode.DEFAULT
         btnCatalogSort.text = "Ordenar: ${sortMode.labelPt}"
@@ -774,7 +780,7 @@ class CatalogActivity : WiHubBaseActivity() {
         allShelves = snap.shelves
         val tabs = buildList {
             add(FILTER_ALL)
-            snap.shelves.forEach { add(it.title) }
+            AddonCatalogClient.CANONICAL_GENRES.forEach { add(it.labelPt) }
         }
         categoryGridAdapter.submit(tabs, selectedGenreFilter)
         catalogEmptyText.visibility = View.GONE
@@ -793,11 +799,63 @@ class CatalogActivity : WiHubBaseActivity() {
         }
     }
 
+    private fun selectCategoryFilter(filterTitle: String) {
+        categoryHubJob?.cancel()
+        if (filterTitle == FILTER_ALL) {
+            activeCategoryShelves = null
+            catalogEmptyText.visibility = View.GONE
+            applyGenreFilterAndSort(preserveFocus = false)
+            return
+        }
+
+        val spec = AddonCatalogClient.findGenreSpecByLabel(filterTitle)
+        if (spec == null) {
+            activeCategoryShelves = null
+            applyGenreFilterAndSort(preserveFocus = false)
+            return
+        }
+
+        // 1. Instant 0ms preview from locally cached items matching this genre
+        val instantPreview = CatalogCacheManager.buildInstantCategoryPreviewShelves(spec, allShelves)
+        activeCategoryShelves = instantPreview
+        if (instantPreview.isEmpty()) {
+            catalogEmptyText.text = "Carregando $filterTitle..."
+            catalogEmptyText.visibility = View.VISIBLE
+        } else {
+            catalogEmptyText.visibility = View.GONE
+        }
+        applyGenreFilterAndSort(preserveFocus = false)
+
+        // 2. Fetch full multi-row Category Hub (Populares, Lançamentos, Mais bem avaliados, Explorar, Mais títulos)
+        val requestedType = mediaType
+        categoryHubJob = uiScope.launch {
+            val fullShelves = CatalogCacheManager.getOrFetchCategoryHubShelves(
+                type = requestedType,
+                spec = spec,
+                localShelves = allShelves
+            )
+            if (isFinishing || isDestroyed) return@launch
+            if (mediaType != requestedType || selectedGenreFilter != filterTitle) return@launch
+            if (fullShelves.isNotEmpty()) {
+                val hadPreview = !activeCategoryShelves.isNullOrEmpty()
+                activeCategoryShelves = fullShelves
+                catalogEmptyText.visibility = View.GONE
+                applyGenreFilterAndSort(preserveFocus = hadPreview)
+                if (!hadPreview) {
+                    catalogShelvesRecycler.post { focusShelfAt(0, preferredCenterX = -1) }
+                }
+            } else if (activeCategoryShelves.isNullOrEmpty()) {
+                catalogEmptyText.text = "Nenhum título encontrado em $filterTitle."
+                catalogEmptyText.visibility = View.VISIBLE
+            }
+        }
+    }
+
     private fun applyGenreFilterAndSort(preserveFocus: Boolean) {
         val filtered = if (selectedGenreFilter == FILTER_ALL) {
             allShelves
         } else {
-            allShelves.filter { it.title == selectedGenreFilter }
+            activeCategoryShelves ?: allShelves.filter { it.title == selectedGenreFilter }
         }
         val sortedShelves = filtered.map { shelf ->
             shelf.copy(items = CatalogAggregator.sortItems(shelf.items, sortMode))

@@ -57,6 +57,13 @@ class AcrylicPopoverView @JvmOverloads constructor(
         rebuildGradients(w, h)
     }
 
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        if (changed) {
+            invalidate()
+        }
+    }
+
     private fun rebuildGradients(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
         boundsF.set(0f, 0f, w.toFloat(), h.toFloat())

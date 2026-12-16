@@ -107,7 +107,8 @@
             android:name=".ui.SearchActivity"
             android:exported="false"
             android:screenOrientation="landscape"
-            android:theme="@style/Theme.WiHub" />
+            android:theme="@style/Theme.WiHub"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing" />
 
         <activity
             android:name=".ui.UserAreaActivity"

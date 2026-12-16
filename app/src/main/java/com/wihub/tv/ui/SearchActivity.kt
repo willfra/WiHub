@@ -21,6 +21,7 @@ import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -34,6 +35,7 @@ import com.wihub.tv.R
 import com.wihub.tv.billing.BillingManager
 import com.wihub.tv.catalog.CatalogCacheManager
 import com.wihub.tv.catalog.AddonCatalogClient
+import com.wihub.tv.catalog.SearchResultRanker
 import com.wihub.tv.data.AppRepository
 import com.wihub.tv.data.InstalledApp
 import com.wihub.tv.data.WatchProgressDatabase
@@ -78,9 +80,9 @@ class SearchActivity : WiHubBaseActivity() {
     private lateinit var btnClearSearch: ImageButton
     private lateinit var btnRunSearch: TextView
     private lateinit var searchHistorySection: View
+    private lateinit var searchContextTitle: TextView
     private lateinit var btnClearHistory: TextView
     private lateinit var searchHistoryRecycler: RecyclerView
-    private lateinit var searchSuggestionsRecycler: RecyclerView
     private lateinit var searchStatus: TextView
     private lateinit var searchResultsScroll: HomeScrollView
     private lateinit var liveHeader: TextView
@@ -96,6 +98,8 @@ class SearchActivity : WiHubBaseActivity() {
     private lateinit var appsAdapter: AppsAdapter
     private var searchJob: Job? = null
     private var cachedSessionApps: List<InstalledApp>? = null
+    private var cachedRecentHistory: List<String> = emptyList()
+    private var suppressNextTextWatcher: Boolean = false
 
     private var isSidebarExpanded: Boolean = false
     private var sidebarWidthAnimator: ValueAnimator? = null
@@ -237,6 +241,9 @@ class SearchActivity : WiHubBaseActivity() {
                 }
 
                 val targetX = TvFocusRows.viewCenterXInWindow(focused)
+                if (currentRow == SearchRow.TOP_BAR && nextRow != SearchRow.TOP_BAR) {
+                    hideSoftKeyboard()
+                }
                 if (focused === btnRunSearch && nextRow == SearchRow.HISTORY &&
                     btnClearHistory.visibility == View.VISIBLE
                 ) {
@@ -272,6 +279,7 @@ class SearchActivity : WiHubBaseActivity() {
                 }
 
                 if (focused === btnVoiceSearch && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    hideSoftKeyboard()
                     lastSidebarReturnSlot = SearchFocusSlot(SearchRow.TOP_BAR)
                     searchSideSearch.requestFocus()
                     return true
@@ -304,7 +312,7 @@ class SearchActivity : WiHubBaseActivity() {
     }
 
     private fun searchRecyclers(): List<RecyclerView> =
-        listOf(searchHistoryRecycler, searchSuggestionsRecycler, mediaRecycler, liveRecycler, appsRecycler)
+        listOf(searchHistoryRecycler, mediaRecycler, liveRecycler, appsRecycler)
 
     private fun findContainingSearchRecycler(view: View): RecyclerView? {
         for (rv in searchRecyclers()) {
@@ -317,11 +325,6 @@ class SearchActivity : WiHubBaseActivity() {
         add(SearchRow.TOP_BAR)
         if (searchHistorySection.visibility == View.VISIBLE && historyAdapter.itemCount > 0) {
             add(SearchRow.HISTORY)
-        }
-        if (searchSuggestionsRecycler.visibility == View.VISIBLE &&
-            (searchSuggestionsRecycler.adapter?.itemCount ?: 0) > 0
-        ) {
-            add(SearchRow.SUGGESTIONS)
         }
         if (mediaRecycler.visibility == View.VISIBLE && mediaAdapter.itemCount > 0) {
             add(SearchRow.MEDIA)
@@ -340,7 +343,6 @@ class SearchActivity : WiHubBaseActivity() {
             focused === btnClearSearch ||
             focused === btnRunSearch -> SearchRow.TOP_BAR
         focused === btnClearHistory || isDescendantOf(focused, searchHistoryRecycler) -> SearchRow.HISTORY
-        isDescendantOf(focused, searchSuggestionsRecycler) -> SearchRow.SUGGESTIONS
         isDescendantOf(focused, mediaRecycler) -> SearchRow.MEDIA
         isDescendantOf(focused, liveRecycler) -> SearchRow.LIVE
         isDescendantOf(focused, appsRecycler) -> SearchRow.APPS
@@ -379,7 +381,7 @@ class SearchActivity : WiHubBaseActivity() {
             }
             SearchRow.SUGGESTIONS -> {
                 searchResultsScroll.animateScrollToY(0, 220L)
-                focusItemInRecycler(searchSuggestionsRecycler, targetCenterX, preferredAdapterPosition)
+                focusItemInRecycler(searchHistoryRecycler, targetCenterX, preferredAdapterPosition)
             }
             SearchRow.MEDIA -> {
                 scrollResultsToHeader(mediaHeader)
@@ -558,9 +560,9 @@ class SearchActivity : WiHubBaseActivity() {
         btnClearSearch = findViewById(R.id.btnClearSearch)
         btnRunSearch = findViewById(R.id.btnRunSearch)
         searchHistorySection = findViewById(R.id.searchHistorySection)
+        searchContextTitle = findViewById(R.id.searchContextTitle)
         btnClearHistory = findViewById(R.id.btnClearHistory)
         searchHistoryRecycler = findViewById(R.id.searchHistoryRecycler)
-        searchSuggestionsRecycler = findViewById(R.id.searchSuggestionsRecycler)
         searchStatus = findViewById(R.id.searchStatus)
         searchResultsScroll = findViewById(R.id.searchResultsScroll)
         liveHeader = findViewById(R.id.searchLiveHeader)
@@ -578,8 +580,13 @@ class SearchActivity : WiHubBaseActivity() {
         btnVoiceSearch.setOnClickListener { startVoiceRecognition() }
 
         historyAdapter = SuggestionAdapter(emptyList()) { term ->
+            hideSoftKeyboard()
+            suppressNextTextWatcher = true
             searchInput.setText(term)
             searchInput.setSelection(term.length)
+            suppressNextTextWatcher = false
+            btnClearSearch.visibility = View.VISIBLE
+            updateContextChipsForQuery(term)
             runGlobalSearch(immediate = true, saveToHistory = true)
         }
         searchHistoryRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
@@ -589,20 +596,10 @@ class SearchActivity : WiHubBaseActivity() {
 
         btnClearHistory.setOnClickListener {
             SearchHistoryStore.clear(this)
+            cachedRecentHistory = emptyList()
             refreshSearchHistoryUi()
             searchInput.requestFocus()
             Toast.makeText(this, "Histórico de pesquisa limpo.", Toast.LENGTH_SHORT).show()
-        }
-
-        val quickTerms = listOf(
-            "Homem-Aranha", "Interestelar", "Batman", "Avatar", "Pluto", "SBT", "Notícias", "Animação"
-        )
-        searchSuggestionsRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
-        searchSuggestionsRecycler.itemAnimator = null
-        searchSuggestionsRecycler.adapter = SuggestionAdapter(quickTerms) { term ->
-            searchInput.setText(term)
-            searchInput.setSelection(term.length)
-            runGlobalSearch(immediate = true, saveToHistory = true)
         }
 
         mediaAdapter = PosterCatalogAdapter(
@@ -665,15 +662,32 @@ class SearchActivity : WiHubBaseActivity() {
         appsRecycler.itemAnimator = null
         appsRecycler.adapter = appsAdapter
 
-        btnRunSearch.setOnClickListener { runGlobalSearch(immediate = true, saveToHistory = true) }
+        btnRunSearch.setOnClickListener {
+            hideSoftKeyboard()
+            runGlobalSearch(immediate = true, saveToHistory = true)
+        }
         btnClearSearch.setOnClickListener {
+            hideSoftKeyboard()
             searchInput.setText("")
             searchInput.requestFocus()
             loadTrendingSuggestions()
         }
 
+        // Never open the soft keyboard automatically on D-Pad focus; open ONLY on explicit click/OK on input.
+        searchInput.showSoftInputOnFocus = false
+        searchInput.setOnClickListener { showSoftKeyboard() }
+        searchInput.setOnKeyListener { _, keyCode, event ->
+            val isOk = keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+            if (isOk && event.action == KeyEvent.ACTION_UP) {
+                showSoftKeyboard()
+                return@setOnKeyListener true
+            }
+            false
+        }
+
         searchInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                hideSoftKeyboard()
                 runGlobalSearch(immediate = true, saveToHistory = true)
                 true
             } else false
@@ -683,8 +697,10 @@ class SearchActivity : WiHubBaseActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
+                if (suppressNextTextWatcher) return
                 val text = s?.toString()?.trim().orEmpty()
                 btnClearSearch.visibility = if (text.isNotEmpty()) View.VISIBLE else View.GONE
+                updateContextChipsForQuery(text)
                 if (text.length >= 2) {
                     runGlobalSearch(immediate = false, saveToHistory = false)
                 } else if (text.isEmpty()) {
@@ -696,11 +712,44 @@ class SearchActivity : WiHubBaseActivity() {
         searchInput.requestFocus()
     }
 
+    private fun showSoftKeyboard() {
+        searchInput.requestFocus()
+        searchInput.setSelection(searchInput.text?.length ?: 0)
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun hideSoftKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(searchInput.windowToken, 0)
+    }
+
     private fun startVoiceRecognition() {
+        hideSoftKeyboard()
         if (isListeningVoice) {
             stopInlineVoiceListening()
             return
         }
+
+        // On Android TV / Google TV (Katniss), launching the system RECOGNIZE_SPEECH activity
+        // is the only path that wakes and routes the Bluetooth TV remote's microphone reliably.
+        val systemVoiceIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale no microfone do controle...")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+        }
+        if (systemVoiceIntent.resolveActivity(packageManager) != null) {
+            val launched = runCatching {
+                voiceFallbackLauncher.launch(systemVoiceIntent)
+                true
+            }.getOrDefault(false)
+            if (launched) return
+        }
+
+        // Fallback for AOSP TV boxes without a system voice search activity
         val hasMic = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.RECORD_AUDIO
@@ -766,6 +815,11 @@ class SearchActivity : WiHubBaseActivity() {
                     }
                     else -> {
                         searchInput.hint = defaultSearchHint
+                        Toast.makeText(
+                            this@SearchActivity,
+                            "Não foi possível captar áudio do microfone. Tente novamente.",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
             }
@@ -869,11 +923,47 @@ class SearchActivity : WiHubBaseActivity() {
         uiScope.launch {
             val history = withContext(Dispatchers.IO) { SearchHistoryStore.load(this@SearchActivity) }
             if (isFinishing || isDestroyed) return@launch
-            val prevSlot = captureCurrentFocusSlot()
-            historyAdapter.submit(history)
-            searchHistorySection.visibility = if (history.isNotEmpty()) View.VISIBLE else View.GONE
-            restoreFocusIfLostAfterUpdate(prevSlot)
+            cachedRecentHistory = history
+            val currentQuery = searchInput.text?.toString()?.trim().orEmpty()
+            if (currentQuery.isEmpty()) {
+                updateContextChipsForQuery("")
+            }
         }
+    }
+
+    /**
+     * Unified context bar below the search input:
+     * - When input is empty: shows "Pesquisas recentes" + "Limpar histórico" button.
+     * - When typing (1+ chars): morphs into live "Sugestões" autocomplete chips populated
+     *   immediately from local catalog/app caches and refined with remote result titles.
+     */
+    private fun updateContextChipsForQuery(query: String, remoteTitles: List<String> = emptyList()) {
+        val clean = query.trim()
+        val prevSlot = captureCurrentFocusSlot()
+        if (clean.isEmpty()) {
+            searchContextTitle.text = "Pesquisas recentes"
+            val hasHistory = cachedRecentHistory.isNotEmpty()
+            btnClearHistory.visibility = if (hasHistory) View.VISIBLE else View.GONE
+            historyAdapter.submit(cachedRecentHistory)
+            searchHistorySection.visibility = if (hasHistory) View.VISIBLE else View.GONE
+        } else {
+            searchContextTitle.text = "Sugestões"
+            btnClearHistory.visibility = View.GONE
+            val localPool = buildList {
+                addAll(CatalogCacheManager.getLocalTitleSuggestions(clean, limit = 16))
+                addAll(cachedRecentHistory)
+                cachedSessionApps?.forEach { add(it.label) }
+            }
+            val suggestions = SearchResultRanker.buildAutocompleteSuggestions(
+                query = clean,
+                localTitles = localPool,
+                remoteTitles = remoteTitles,
+                limit = 8
+            )
+            historyAdapter.submit(suggestions)
+            searchHistorySection.visibility = if (suggestions.isNotEmpty()) View.VISIBLE else View.GONE
+        }
+        restoreFocusIfLostAfterUpdate(prevSlot)
     }
 
     private fun setupSidebar() {
@@ -966,7 +1056,7 @@ class SearchActivity : WiHubBaseActivity() {
                 liveHeader.visibility = View.GONE
                 liveRecycler.visibility = View.GONE
 
-                appsHeader.text = "Apps instalados (${installed.size})"
+                appsHeader.text = "Apps instalados"
                 appsAdapter.submit(installed)
                 appsHeader.visibility = if (installed.isNotEmpty()) View.VISIBLE else View.GONE
                 appsRecycler.visibility = if (installed.isNotEmpty()) View.VISIBLE else View.GONE
@@ -1061,22 +1151,24 @@ class SearchActivity : WiHubBaseActivity() {
                 liveHeader.visibility = View.GONE
                 liveRecycler.visibility = View.GONE
 
-                appsHeader.text = "Apps instalados (${appHits.size})"
+                appsHeader.text = "Apps instalados"
                 appsAdapter.submit(appHits)
                 appsHeader.visibility = if (appHits.isNotEmpty()) View.VISIBLE else View.GONE
                 appsRecycler.visibility = if (appHits.isNotEmpty()) View.VISIBLE else View.GONE
-                searchStatus.text = if (appHits.isNotEmpty()) {
-                    "${appHits.size} app(s) encontrado(s) para \"$query\" · Streaming pausado (apoie em Ajustes para liberar filmes, séries e TV ao vivo)."
+                updateContextChipsForQuery(query, remoteTitles = appHits.map { it.label })
+                if (appHits.isNotEmpty()) {
+                    searchStatus.visibility = View.GONE
                 } else {
-                    "Nenhum app encontrado para \"$query\" · Streaming pausado (apoie em Ajustes para liberar filmes, séries e TV ao vivo)."
+                    searchStatus.visibility = View.VISIBLE
+                    searchStatus.text = "Nenhum app encontrado para \"$query\"."
                 }
                 restoreFocusIfLostAfterUpdate(prevSlot)
                 return@launch
             }
 
-            searchStatus.visibility = View.VISIBLE
-            searchStatus.text = "Buscando \"$query\" em filmes, séries, canais ao vivo e apps..."
+            searchStatus.visibility = View.GONE
 
+            val addons = withContext(Dispatchers.IO) { configStore.load().addons }
             val liveDeferred = async(Dispatchers.IO) {
                 iptvRepo.searchChannelsWithNow(query, limit = 20)
             }
@@ -1087,44 +1179,47 @@ class SearchActivity : WiHubBaseActivity() {
                 }
                 allApps.filter { it.label.contains(query, ignoreCase = true) }
             }
-            val moviesDeferred = async { addonClient.searchCatalog("movie", query, limit = 12) }
-            val seriesDeferred = async { addonClient.searchCatalog("series", query, limit = 12) }
+            val mediaDeferred = async {
+                addonClient.searchAllSources(query = query, addons = addons, limit = 24)
+            }
 
             val liveHits = liveDeferred.await()
             val appHits = appsDeferred.await()
-            val mediaHits = (moviesDeferred.await() + seriesDeferred.await())
-                .distinctBy { it.id }
-                .map { item ->
-                    val cachedPt = CatalogCacheManager.getCachedMeta(item.type, item.id)
-                    if (cachedPt != null && cachedPt.sourceManifestUrl.contains("fenixflix", ignoreCase = true)) {
-                        CatalogCacheManager.mergePreferPortuguese(item, cachedPt)
-                    } else {
-                        item
-                    }
-                }
+            val mediaHits = mediaDeferred.await()
 
             val prevSlot = captureCurrentFocusSlot()
 
-            mediaHeader.text = "Filmes e séries (${mediaHits.size})"
+            mediaHeader.text = "Filmes e séries"
             mediaAdapter.submit(mediaHits)
             mediaHeader.visibility = if (mediaHits.isNotEmpty()) View.VISIBLE else View.GONE
             mediaRecycler.visibility = if (mediaHits.isNotEmpty()) View.VISIBLE else View.GONE
 
-            liveHeader.text = "Canais de TV ao vivo (${liveHits.size})"
+            liveHeader.text = "Canais de TV ao vivo"
             liveAdapter.submit(liveHits)
             liveHeader.visibility = if (liveHits.isNotEmpty()) View.VISIBLE else View.GONE
             liveRecycler.visibility = if (liveHits.isNotEmpty()) View.VISIBLE else View.GONE
 
-            appsHeader.text = "Apps instalados (${appHits.size})"
+            appsHeader.text = "Apps instalados"
             appsAdapter.submit(appHits)
             appsHeader.visibility = if (appHits.isNotEmpty()) View.VISIBLE else View.GONE
             appsRecycler.visibility = if (appHits.isNotEmpty()) View.VISIBLE else View.GONE
 
+            // Refresh live autocomplete chips with top real titles found for this query
+            val remoteSuggestionTitles = buildList {
+                mediaHits.forEach { add(it.name) }
+                liveHits.forEach { add(it.channel.name) }
+                appHits.forEach { add(it.label) }
+            }
+            if (searchInput.text?.toString()?.trim().equals(query, ignoreCase = true)) {
+                updateContextChipsForQuery(query, remoteTitles = remoteSuggestionTitles)
+            }
+
             val total = liveHits.size + mediaHits.size + appHits.size
-            searchStatus.text = if (total > 0) {
-                "$total resultado(s) para \"$query\"  •  ${mediaHits.size} títulos  •  ${liveHits.size} canais  •  ${appHits.size} apps"
+            if (total == 0) {
+                searchStatus.visibility = View.VISIBLE
+                searchStatus.text = "Nenhum resultado encontrado para \"$query\"."
             } else {
-                "Nenhum resultado encontrado para \"$query\"."
+                searchStatus.visibility = View.GONE
             }
             restoreFocusIfLostAfterUpdate(prevSlot)
         }

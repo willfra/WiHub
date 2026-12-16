@@ -1542,8 +1542,8 @@ class MainActivity : WiHubBaseActivity() {
             travelPx
         ).apply {
             duration = 1400L
-            // Finite 3-cycle pulse on entry/return to Page 1 -> drops to 0% idle GPU/CPU afterward
-            repeatCount = 5
+            // Continuous gentle pulse while visible on Page 1 (paused on Page 2, popovers, and onPause)
+            repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
             interpolator = AccelerateDecelerateInterpolator()
         }

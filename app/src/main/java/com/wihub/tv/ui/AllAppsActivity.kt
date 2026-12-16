@@ -44,7 +44,6 @@ class AllAppsActivity : WiHubBaseActivity() {
     private lateinit var mediaActions: MediaActionsOverlay
 
     private lateinit var contentView: View
-    private lateinit var summaryView: TextView
     private lateinit var recycler: RecyclerView
     private lateinit var emptyView: TextView
     private lateinit var adapter: AllAppsGridAdapter
@@ -83,7 +82,6 @@ class AllAppsActivity : WiHubBaseActivity() {
         AcrylicBackdrop.cachedAcrylicBitmap?.let { blurView.setImageBitmap(it) }
 
         contentView = findViewById(R.id.allAppsContent)
-        summaryView = findViewById(R.id.allAppsSummary)
         recycler = findViewById(R.id.allAppsRecycler)
         emptyView = findViewById(R.id.allAppsEmpty)
 
@@ -220,8 +218,6 @@ class AllAppsActivity : WiHubBaseActivity() {
         firstHiddenIndex: Int,
         preservePackageFocus: String?
     ) {
-        val hiddenCount = entries.count { it.isHidden }
-        summaryView.text = formatSummary(entries.size, hiddenCount)
         emptyView.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
 
         adapter.submit(entries)
@@ -374,16 +370,6 @@ class AllAppsActivity : WiHubBaseActivity() {
         }
     }
 
-    private fun formatSummary(total: Int, hidden: Int): String {
-        val appsLabel = if (total == 1) "1 app" else "$total apps"
-        val hiddenLabel = when (hidden) {
-            0 -> "nenhum oculto da tela inicial"
-            1 -> "1 oculto da tela inicial"
-            else -> "$hidden ocultos da tela inicial"
-        }
-        return "$appsLabel · $hiddenLabel"
-    }
-
     data class GridAppEntry(
         val app: InstalledApp,
         val isHidden: Boolean
@@ -468,7 +454,7 @@ class AllAppsActivity : WiHubBaseActivity() {
 
     companion object {
         const val EXTRA_FOCUS_FIRST_HIDDEN = "extra_focus_first_hidden"
-        private const val GRID_SPAN_COUNT = 6
+        private const val GRID_SPAN_COUNT = 4
 
         fun createIntent(context: Context, focusFirstHidden: Boolean = false): Intent {
             return Intent(context, AllAppsActivity::class.java).apply {

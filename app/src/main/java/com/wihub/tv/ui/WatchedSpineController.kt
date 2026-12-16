@@ -24,7 +24,7 @@ object WatchedSpineController {
 
     const val SPINE_WIDTH_DP = 48f
     const val PORTRAIT_WIDTH_DP = 140f
-    const val SPINE_EXPAND_DWELL_MS = 2_000L
+    const val SPINE_EXPAND_DWELL_MS = 1_100L
     private const val ANIM_DURATION_MS = 280L
 
     private val mainHandler = Handler(Looper.getMainLooper())

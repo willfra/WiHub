@@ -48,6 +48,8 @@ class MediaActionsOverlay(
     private val opt4: TextView = container.findViewById(R.id.optMediaAction4)
 
     private var anchorView: View? = null
+    private var pendingShowGeneration: Int = 0
+    private var isRevealPending: Boolean = false
 
     init {
         hostRoot.addView(container)
@@ -56,7 +58,7 @@ class MediaActionsOverlay(
     }
 
     val isVisible: Boolean
-        get() = popover.visibility == View.VISIBLE
+        get() = isRevealPending || popover.visibility == View.VISIBLE
 
     /** Traps directional D-Pad focus strictly inside this popover while open; BACK closes it. */
     fun handleKeyEvent(event: KeyEvent): Boolean {
@@ -82,9 +84,9 @@ class MediaActionsOverlay(
         opt1.setTextColor(
             ContextCompat.getColor(activity, if (isFav) R.color.brand_lime else R.color.brand_ivory)
         )
-        opt1.setCompoundDrawablesRelativeWithIntrinsicBounds(
-            if (isFav) R.drawable.ic_nav_favorite_filled else R.drawable.ic_nav_favorite,
-            0, 0, 0
+        setOptionIcon(
+            opt1,
+            if (isFav) R.drawable.ic_nav_favorite_filled else R.drawable.ic_nav_favorite
         )
         opt1.setOnClickListener {
             val added = db.toggleLibraryCached(WatchProgressDatabase.LIST_FAVORITE, item)
@@ -108,9 +110,9 @@ class MediaActionsOverlay(
         opt2.setTextColor(
             ContextCompat.getColor(activity, if (isLater) R.color.brand_lime else R.color.brand_ivory)
         )
-        opt2.setCompoundDrawablesRelativeWithIntrinsicBounds(
-            if (isLater) R.drawable.ic_nav_watch_later_filled else R.drawable.ic_nav_watch_later,
-            0, 0, 0
+        setOptionIcon(
+            opt2,
+            if (isLater) R.drawable.ic_nav_watch_later_filled else R.drawable.ic_nav_watch_later
         )
         opt2.setOnClickListener {
             val added = db.toggleLibraryCached(WatchProgressDatabase.LIST_WATCH_LATER, item)
@@ -140,9 +142,9 @@ class MediaActionsOverlay(
         opt3.setTextColor(
             ContextCompat.getColor(activity, if (isWatched) R.color.brand_lime else R.color.brand_ivory)
         )
-        opt3.setCompoundDrawablesRelativeWithIntrinsicBounds(
-            if (isWatched) R.drawable.ic_check_circle_lime else R.drawable.ic_check_circle_outline,
-            0, 0, 0
+        setOptionIcon(
+            opt3,
+            if (isWatched) R.drawable.ic_check_circle_lime else R.drawable.ic_check_circle_outline
         )
         opt3.setOnClickListener {
             val nowWatched = db.toggleTitleWatchedCached(item)
@@ -158,7 +160,7 @@ class MediaActionsOverlay(
         opt4.visibility = View.VISIBLE
         opt4.text = "Mais informações"
         opt4.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
-        opt4.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_nav_movies, 0, 0, 0)
+        setOptionIcon(opt4, R.drawable.ic_nav_movies)
         opt4.setOnClickListener {
             dismiss(restoreFocus = false)
             MediaDetailActivity.launch(activity, item)
@@ -186,9 +188,9 @@ class MediaActionsOverlay(
         opt1.setTextColor(
             ContextCompat.getColor(activity, if (isWatched) R.color.brand_lime else R.color.brand_ivory)
         )
-        opt1.setCompoundDrawablesRelativeWithIntrinsicBounds(
-            if (isWatched) R.drawable.ic_check_circle_lime else R.drawable.ic_check_circle_outline,
-            0, 0, 0
+        setOptionIcon(
+            opt1,
+            if (isWatched) R.drawable.ic_check_circle_lime else R.drawable.ic_check_circle_outline
         )
         opt1.setOnClickListener {
             dismiss(restoreFocus = true)
@@ -216,7 +218,7 @@ class MediaActionsOverlay(
         opt2.visibility = View.VISIBLE
         opt2.text = "Assistir episódio"
         opt2.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
-        opt2.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
+        setOptionIcon(opt2, R.drawable.ic_play)
         opt2.setOnClickListener {
             dismiss(restoreFocus = false)
             onPlay()
@@ -243,7 +245,7 @@ class MediaActionsOverlay(
         opt1.visibility = View.VISIBLE
         opt1.text = removeLabel
         opt1.setTextColor(0xFFFF9A9A.toInt())
-        opt1.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_app_uninstall, 0, 0, 0)
+        setOptionIcon(opt1, R.drawable.ic_app_uninstall)
         opt1.setOnClickListener {
             WatchProgressDatabase.ioScope.launch {
                 if (deleteFromHistory) {
@@ -269,7 +271,7 @@ class MediaActionsOverlay(
         opt2.visibility = View.VISIBLE
         opt2.text = "Mais informações"
         opt2.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
-        opt2.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_nav_movies, 0, 0, 0)
+        setOptionIcon(opt2, R.drawable.ic_nav_movies)
         opt2.setOnClickListener {
             dismiss(restoreFocus = false)
             MediaDetailActivity.launch(activity, item.toMediaSummary())
@@ -299,7 +301,7 @@ class MediaActionsOverlay(
             opt1.visibility = View.VISIBLE
             opt1.text = "Trocar porta HDMI ($currentPortLabel)"
             opt1.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
-            opt1.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_nav_inputs, 0, 0, 0)
+            setOptionIcon(opt1, R.drawable.ic_nav_inputs)
             opt1.setOnClickListener {
                 dismiss(restoreFocus = true)
                 onCyclePort()
@@ -312,7 +314,7 @@ class MediaActionsOverlay(
             opt2.visibility = View.VISIBLE
             opt2.text = "Abrir entrada HDMI agora"
             opt2.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
-            opt2.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_nav_tv, 0, 0, 0)
+            setOptionIcon(opt2, R.drawable.ic_nav_tv)
             opt2.setOnClickListener {
                 dismiss(restoreFocus = false)
                 onOpenInputNow()
@@ -324,7 +326,7 @@ class MediaActionsOverlay(
         opt3.visibility = View.VISIBLE
         opt3.text = "Esquecer dispositivo"
         opt3.setTextColor(0xFFFF9A9A.toInt())
-        opt3.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_app_uninstall, 0, 0, 0)
+        setOptionIcon(opt3, R.drawable.ic_app_uninstall)
         opt3.setOnClickListener {
             dismiss(restoreFocus = false)
             onForget()
@@ -358,7 +360,7 @@ class MediaActionsOverlay(
                 slot.visibility = View.VISIBLE
                 slot.text = opt.label
                 slot.setTextColor(opt.tintColor ?: defaultIvory)
-                slot.setCompoundDrawablesRelativeWithIntrinsicBounds(opt.iconRes, 0, 0, 0)
+                setOptionIcon(slot, opt.iconRes)
                 TextViewCompat.setCompoundDrawableTintList(
                     slot,
                     opt.tintColor?.let { ColorStateList.valueOf(it) }
@@ -371,6 +373,15 @@ class MediaActionsOverlay(
         }
         val visibleCount = options.size.coerceAtMost(slots.size)
         positionAndShow(anchor, estimatedHeightDp = 56f + visibleCount * 46f)
+    }
+
+    private fun setOptionIcon(slot: TextView, iconRes: Int, sizeDp: Float = 18f) {
+        val drawable = ContextCompat.getDrawable(activity, iconRes)?.mutate()
+        if (drawable != null) {
+            val sizePx = (sizeDp * activity.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+            drawable.setBounds(0, 0, sizePx, sizePx)
+        }
+        slot.setCompoundDrawablesRelative(drawable, null, null, null)
     }
 
     private fun resetOptionTints() {
@@ -412,17 +423,54 @@ class MediaActionsOverlay(
         lp.topMargin = desiredTop
         popover.layoutParams = lp
 
-        // Capture live blur BEFORE revealing container
-        container.visibility = View.VISIBLE
-        FocusAnimator.showPopoverElastic(popover, scrim, anchor)
-        listOf(opt1, opt2, opt3, opt4).firstOrNull { it.visibility == View.VISIBLE }?.requestFocus()
+        val generation = ++pendingShowGeneration
+        isRevealPending = true
+        // Keep modal hidden while PixelCopy captures the exact GPU-composited pixels behind it
+        // (preserves FeatheredHeroImageView DST_IN feathering, scrolled shelves, and exact window alignment).
+        container.visibility = View.GONE
+        popover.visibility = View.GONE
+        scrim.visibility = View.GONE
+
+        var revealed = false
+        val revealNow = {
+            if (!revealed && generation == pendingShowGeneration &&
+                !activity.isFinishing && !activity.isDestroyed
+            ) {
+                revealed = true
+                isRevealPending = false
+                container.visibility = View.VISIBLE
+                FocusAnimator.showPopoverElastic(
+                    popover = popover,
+                    scrim = scrim,
+                    anchorView = anchor,
+                    skipBlurCapture = true
+                )
+                listOf(opt1, opt2, opt3, opt4).firstOrNull { it.visibility == View.VISIBLE }?.requestFocus()
+            }
+        }
+
+        // Wait 1 frame so any collapsed trailer preview / layout settles before capturing the screen.
+        hostRoot.post {
+            if (generation != pendingShowGeneration || activity.isFinishing || activity.isDestroyed) return@post
+            hostRoot.postDelayed({ revealNow() }, 140L)
+            AcrylicBackdrop.captureWindowBlurAsync(activity.window) {
+                revealNow()
+            }
+        }
     }
 
     fun dismiss(restoreFocus: Boolean = true): Boolean {
         if (!isVisible) return false
+        pendingShowGeneration++
+        val wasPending = isRevealPending
+        isRevealPending = false
         val anchor = anchorView
-        FocusAnimator.hidePopover(popover, scrim, anchor) {
+        if (wasPending && popover.visibility != View.VISIBLE) {
             container.visibility = View.GONE
+        } else {
+            FocusAnimator.hidePopover(popover, scrim, anchor) {
+                container.visibility = View.GONE
+            }
         }
         if (restoreFocus) {
             anchor?.takeIf { it.isAttachedToWindow && it.isShown }?.requestFocus()
