@@ -363,39 +363,57 @@ object FocusAnimator {
 class AppsAdapter(
     private val onSmartDeviceClick: (SmartDockItem) -> Unit = {},
     private val onAppLongClick: (InstalledApp, View) -> Unit = { _, _ -> },
+    private val showAllTile: Boolean = false,
+    private val onShowAllClick: (() -> Unit)? = null,
     private val onAppClick: (InstalledApp) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private var smartDevices: List<SmartDockItem> = emptyList()
     private val apps: MutableList<InstalledApp> = mutableListOf()
+    private var hiddenCount: Int = 0
     private var reorderingPackage: String? = null
+
+    private val hasShowAllTile: Boolean
+        get() = showAllTile && hiddenCount > 0
 
     init {
         setHasStableIds(true)
     }
 
     override fun getItemId(position: Int): Long {
-        return if (position < smartDevices.size) {
-            ("smart:" + smartDevices[position].id).hashCode().toLong()
-        } else {
-            ("app:" + apps[position - smartDevices.size].packageName).hashCode().toLong()
+        return when {
+            position < smartDevices.size -> ("smart:" + smartDevices[position].id).hashCode().toLong()
+            position < smartDevices.size + apps.size ->
+                ("app:" + apps[position - smartDevices.size].packageName).hashCode().toLong()
+            else -> SHOW_ALL_ITEM_ID
         }
     }
 
-    fun submit(newApps: List<InstalledApp>, newSmartDevices: List<SmartDockItem> = smartDevices) {
+    fun submit(
+        newApps: List<InstalledApp>,
+        newSmartDevices: List<SmartDockItem> = smartDevices,
+        hiddenCount: Int = 0
+    ) {
+        val nextHiddenCount = hiddenCount.coerceAtLeast(0)
         val sameApps = apps.size == newApps.size &&
             apps.indices.all { apps[it].packageName == newApps[it].packageName && apps[it].label == newApps[it].label }
         val sameSmart = smartDevices == newSmartDevices
-        if (sameApps && sameSmart) return
+        if (sameApps && sameSmart && this.hiddenCount == nextHiddenCount) return
 
         val oldSmart = smartDevices
         val oldApps = apps.toList()
-        val oldTotal = oldSmart.size + oldApps.size
-        val newTotal = newSmartDevices.size + newApps.size
+        val oldHiddenCount = this.hiddenCount
+        val oldHasShowAll = showAllTile && oldHiddenCount > 0
+        val newHasShowAll = showAllTile && nextHiddenCount > 0
+        val oldTotal = oldSmart.size + oldApps.size + if (oldHasShowAll) 1 else 0
+        val newTotal = newSmartDevices.size + newApps.size + if (newHasShowAll) 1 else 0
         val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
             override fun getOldListSize(): Int = oldTotal
             override fun getNewListSize(): Int = newTotal
             override fun areItemsTheSame(oldPos: Int, newPos: Int): Boolean {
+                val oldIsShowAll = oldHasShowAll && oldPos == oldSmart.size + oldApps.size
+                val newIsShowAll = newHasShowAll && newPos == newSmartDevices.size + newApps.size
+                if (oldIsShowAll || newIsShowAll) return oldIsShowAll && newIsShowAll
                 val oldIsSmart = oldPos < oldSmart.size
                 val newIsSmart = newPos < newSmartDevices.size
                 if (oldIsSmart != newIsSmart) return false
@@ -406,6 +424,8 @@ class AppsAdapter(
                 }
             }
             override fun areContentsTheSame(oldPos: Int, newPos: Int): Boolean {
+                val oldIsShowAll = oldHasShowAll && oldPos == oldSmart.size + oldApps.size
+                if (oldIsShowAll) return oldHiddenCount == nextHiddenCount
                 val oldIsSmart = oldPos < oldSmart.size
                 return if (oldIsSmart) {
                     oldSmart[oldPos] == newSmartDevices[newPos]
@@ -419,6 +439,7 @@ class AppsAdapter(
         apps.clear()
         apps.addAll(newApps)
         smartDevices = newSmartDevices
+        this.hiddenCount = nextHiddenCount
         diff.dispatchUpdatesTo(this)
     }
 
@@ -439,6 +460,9 @@ class AppsAdapter(
         if (pkg != null) {
             val newIdx = apps.indexOfFirst { it.packageName == pkg }
             if (newIdx >= 0) notifyItemChanged(smartDevices.size + newIdx)
+        }
+        if (hasShowAllTile && (prevPkg == null) != (pkg == null)) {
+            notifyItemChanged(smartDevices.size + apps.size)
         }
     }
 
@@ -467,38 +491,56 @@ class AppsAdapter(
     }
 
     override fun getItemViewType(position: Int): Int {
-        return if (position < smartDevices.size) TYPE_SMART else TYPE_APP
+        return when {
+            position < smartDevices.size -> TYPE_SMART
+            position < smartDevices.size + apps.size -> TYPE_APP
+            else -> TYPE_SHOW_ALL
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
-        return if (viewType == TYPE_SMART) {
-            val v = inflater.inflate(R.layout.item_smart_device_card, parent, false)
-            RoundedOutline.apply(v, 14f)
-            FocusAnimator.attach(v, 1.08f)
-            val holder = SmartHolder(v)
-            v.setOnClickListener {
-                val pos = holder.bindingAdapterPosition
-                if (pos in smartDevices.indices) onSmartDeviceClick(smartDevices[pos])
-            }
-            holder
-        } else {
-            val v = inflater.inflate(R.layout.item_app_card, parent, false)
-            RoundedOutline.apply(v, 14f)
-            FocusAnimator.attach(v, 1.08f)
-            val holder = AppHolder(v)
-            FocusAnimator.attachLongPressOk(
-                view = v,
-                onClick = {
-                    val idx = holder.bindingAdapterPosition - smartDevices.size
-                    if (idx in apps.indices) onAppClick(apps[idx])
-                },
-                onLongClick = { view ->
-                    val idx = holder.bindingAdapterPosition - smartDevices.size
-                    if (idx in apps.indices) onAppLongClick(apps[idx], view)
+        return when (viewType) {
+            TYPE_SMART -> {
+                val v = inflater.inflate(R.layout.item_smart_device_card, parent, false)
+                RoundedOutline.apply(v, 14f)
+                FocusAnimator.attach(v, 1.08f)
+                val holder = SmartHolder(v)
+                v.setOnClickListener {
+                    val pos = holder.bindingAdapterPosition
+                    if (pos in smartDevices.indices) onSmartDeviceClick(smartDevices[pos])
                 }
-            )
-            holder
+                holder
+            }
+            TYPE_SHOW_ALL -> {
+                val v = inflater.inflate(R.layout.item_app_show_all_card, parent, false)
+                RoundedOutline.apply(v, 14f)
+                FocusAnimator.attach(v, 1.06f)
+                v.setOnClickListener {
+                    if (reorderingPackage == null) {
+                        onShowAllClick?.invoke()
+                    }
+                }
+                ShowAllHolder(v)
+            }
+            else -> {
+                val v = inflater.inflate(R.layout.item_app_card, parent, false)
+                RoundedOutline.apply(v, 14f)
+                FocusAnimator.attach(v, 1.08f)
+                val holder = AppHolder(v)
+                FocusAnimator.attachLongPressOk(
+                    view = v,
+                    onClick = {
+                        val idx = holder.bindingAdapterPosition - smartDevices.size
+                        if (idx in apps.indices) onAppClick(apps[idx])
+                    },
+                    onLongClick = { view ->
+                        val idx = holder.bindingAdapterPosition - smartDevices.size
+                        if (idx in apps.indices) onAppLongClick(apps[idx], view)
+                    }
+                )
+                holder
+            }
         }
     }
 
@@ -518,6 +560,15 @@ class AppsAdapter(
             holder.root.setBackgroundColor(bgColor)
             holder.icon.setImageResource(iconRes)
             holder.icon.imageTintList = ColorStateList.valueOf(Color.parseColor("#FFFFFFFF"))
+            return
+        }
+
+        if (holder is ShowAllHolder) {
+            holder.subtitle.text = if (hiddenCount == 1) "+1 oculto" else "+$hiddenCount ocultos"
+            val isReordering = reorderingPackage != null
+            holder.itemView.alpha = if (isReordering) 0.35f else 1f
+            holder.itemView.isFocusable = !isReordering
+            holder.itemView.isClickable = !isReordering
             return
         }
 
@@ -545,7 +596,7 @@ class AppsAdapter(
         }
     }
 
-    override fun getItemCount(): Int = smartDevices.size + apps.size
+    override fun getItemCount(): Int = smartDevices.size + apps.size + if (hasShowAllTile) 1 else 0
 
     class AppHolder(v: View) : RecyclerView.ViewHolder(v) {
         val banner: ImageView = v.findViewById(R.id.appBanner)
@@ -562,9 +613,15 @@ class AppsAdapter(
         val subtitle: TextView = v.findViewById(R.id.smartDeviceSubtitle)
     }
 
+    class ShowAllHolder(v: View) : RecyclerView.ViewHolder(v) {
+        val subtitle: TextView = v.findViewById(R.id.showAllSubtitle)
+    }
+
     companion object {
         private const val TYPE_SMART = 0
         private const val TYPE_APP = 1
+        private const val TYPE_SHOW_ALL = 2
+        const val SHOW_ALL_ITEM_ID: Long = Long.MIN_VALUE + 7L
     }
 }
 

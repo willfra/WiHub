@@ -144,16 +144,60 @@ object WiHubAccountClient {
         if (status.isEmpty()) return null
         val cfgObj = obj.optJSONObject("initialConfig")
         val initialConfig = if (cfgObj != null) {
-            val lat = if (!cfgObj.isNull("latitude")) cfgObj.optDouble("latitude") else Double.NaN
-            val lon = if (!cfgObj.isNull("longitude")) cfgObj.optDouble("longitude") else Double.NaN
+            val city = cfgObj.optString("weatherCity").trim()
+                .ifEmpty { cfgObj.optString("cityName").trim() }
+            val lat = when {
+                cfgObj.has("weatherLat") && !cfgObj.isNull("weatherLat") -> cfgObj.optDouble("weatherLat")
+                cfgObj.has("latitude") && !cfgObj.isNull("latitude") -> cfgObj.optDouble("latitude")
+                else -> Double.NaN
+            }
+            val lon = when {
+                cfgObj.has("weatherLon") && !cfgObj.isNull("weatherLon") -> cfgObj.optDouble("weatherLon")
+                cfgObj.has("longitude") && !cfgObj.isNull("longitude") -> cfgObj.optDouble("longitude")
+                else -> Double.NaN
+            }
+            val weatherAuto = if (cfgObj.has("weatherAuto") && !cfgObj.isNull("weatherAuto")) {
+                cfgObj.optBoolean("weatherAuto")
+            } else {
+                null
+            }
+            val uiScale = if (cfgObj.has("uiScalePercent") && !cfgObj.isNull("uiScalePercent")) {
+                cfgObj.optInt("uiScalePercent", -1).takeIf { it > 0 }
+            } else {
+                null
+            }
+            val addonUrls = mutableListOf<String>()
+            cfgObj.optJSONArray("addonUrls")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val url = arr.optString(i).trim()
+                    if (url.isNotEmpty() && url !in addonUrls) {
+                        addonUrls.add(url)
+                    }
+                }
+            }
             InitialRemoteConfig(
-                cityName = cfgObj.optString("cityName").trim(),
-                latitude = lat.takeIf { it.isFinite() },
-                longitude = lon.takeIf { it.isFinite() },
+                weatherCity = city,
+                weatherLat = lat.takeIf { it.isFinite() },
+                weatherLon = lon.takeIf { it.isFinite() },
+                weatherAuto = weatherAuto,
+                wallpaperMode = cfgObj.optString("wallpaperMode").trim(),
                 wallpaperId = cfgObj.optString("wallpaperId").trim(),
+                uiScalePercent = uiScale,
                 m3uUrl = cfgObj.optString("m3uUrl").trim(),
-                epgUrl = cfgObj.optString("epgUrl").trim()
+                m3uName = cfgObj.optString("m3uName").trim(),
+                epgUrl = cfgObj.optString("epgUrl").trim(),
+                addonUrls = addonUrls
             )
+        } else {
+            null
+        }
+        val trialGranted = if (obj.has("trialGranted") && !obj.isNull("trialGranted")) {
+            obj.optBoolean("trialGranted", true)
+        } else {
+            true
+        }
+        val trialDenialReason = if (obj.has("trialDenialReason") && !obj.isNull("trialDenialReason")) {
+            obj.optString("trialDenialReason").trim().ifEmpty { null }
         } else {
             null
         }
@@ -163,7 +207,9 @@ object WiHubAccountClient {
             deviceToken = obj.optString("deviceToken").trim(),
             email = obj.optString("email").trim(),
             licenseToken = obj.optString("licenseToken").trim(),
-            initialConfig = initialConfig
+            initialConfig = initialConfig,
+            trialGranted = trialGranted,
+            trialDenialReason = trialDenialReason
         )
     }.getOrNull()
 

@@ -3,9 +3,13 @@ package com.wihub.tv.billing
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import com.wihub.tv.data.AddonConfig
 import com.wihub.tv.data.PlaylistConfig
 import com.wihub.tv.data.WatchProgressDatabase
+import com.wihub.tv.data.WiHubConfig
 import com.wihub.tv.data.WiHubConfigStore
+import com.wihub.tv.iptv.IptvRepository
+import java.net.URI
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +42,9 @@ object BillingManager {
     @Volatile
     private var initialized = false
 
+    @Volatile
+    var onboardingDeferredThisProcess: Boolean = false
+
     fun init(context: Context) {
         val store = AccountSessionStore(context)
         evaluateLocal(context, store)
@@ -53,13 +60,35 @@ object BillingManager {
 
     fun shouldShowInitialOnboarding(context: Context): Boolean {
         val store = AccountSessionStore(context)
-        if (store.hasCredentials()) return false
-        return !store.isAppsOnlyMode
+        return FirstRunLinkPolicy.shouldShowOnboardingOnBoot(
+            hasLinkedAccount = store.hasCredentials(),
+            deferredThisProcess = onboardingDeferredThisProcess
+        )
     }
 
-    fun setAppsOnlyMode(context: Context, enabled: Boolean) {
-        AccountSessionStore(context).isAppsOnlyMode = enabled
+    fun deferOnboardingForThisSession() {
+        onboardingDeferredThisProcess = true
     }
+
+    fun resetOnboardingDeferral() {
+        onboardingDeferredThisProcess = false
+    }
+
+    /**
+     * Backward-compatible shim: deferring onboarding only lasts for the current process/boot
+     * so unlinked devices are prompted again on the next restart instead of permanently skipping.
+     */
+    fun setAppsOnlyMode(context: Context, enabled: Boolean) {
+        if (enabled) {
+            deferOnboardingForThisSession()
+        } else {
+            resetOnboardingDeferral()
+            AccountSessionStore(context).isAppsOnlyMode = false
+        }
+    }
+
+    fun parsePairingPollJson(raw: String): PairingPollResult? =
+        WiHubAccountClient.parsePairingPollJson(raw)
 
     fun getApiBaseUrl(context: Context): String = AccountSessionStore(context).getApiBaseUrl()
 
@@ -147,6 +176,7 @@ object BillingManager {
         store.accountEmail = result.email
         store.rawLicenseToken = result.licenseToken
         store.isAppsOnlyMode = false
+        onboardingDeferredThisProcess = false
         store.lastSyncedAtMs = System.currentTimeMillis()
 
         val verified = LicenseVerifier.verifyAndParse(result.licenseToken)
@@ -161,45 +191,144 @@ object BillingManager {
         return evaluateLocal(context, store)
     }
 
-    private fun applyInitialRemoteConfig(context: Context, remote: InitialRemoteConfig) {
-        runCatching {
-            val configStore = WiHubConfigStore(context)
-            var current = configStore.load()
-            var changed = false
+    data class InitialConfigMergeResult(
+        val config: WiHubConfig,
+        val changed: Boolean,
+        val shouldSyncIptv: Boolean
+    )
 
-            if (remote.cityName.isNotBlank()) {
-                current = current.copy(
-                    cityName = remote.cityName,
-                    latitude = remote.latitude ?: current.latitude,
-                    longitude = remote.longitude ?: current.longitude,
-                    showWeather = true
+    /**
+     * Pure merge of [InitialRemoteConfig] into [current] (unit-testable on JVM).
+     * Never overwrites existing coordinates with a city name that lacks valid lat/lon.
+     */
+    fun mergeInitialRemoteConfig(
+        current: WiHubConfig,
+        remote: InitialRemoteConfig
+    ): InitialConfigMergeResult {
+        var updated = current
+        var changed = false
+        var shouldSyncIptv = false
+
+        if (remote.weatherAuto != null) {
+            updated = updated.copy(
+                autoLocation = remote.weatherAuto,
+                showWeather = if (remote.weatherAuto) true else updated.showWeather
+            )
+            changed = true
+        }
+
+        val lat = remote.weatherLat
+        val lon = remote.weatherLon
+        val hasValidCoords = lat != null && lon != null &&
+            lat.isFinite() && lon.isFinite() &&
+            lat in -90.0..90.0 && lon in -180.0..180.0
+        if (remote.weatherCity.isNotBlank() && hasValidCoords) {
+            updated = updated.copy(
+                cityName = remote.weatherCity.trim(),
+                latitude = lat!!,
+                longitude = lon!!,
+                showWeather = true,
+                autoLocation = remote.weatherAuto ?: false
+            )
+            changed = true
+        }
+
+        when {
+            remote.wallpaperMode.equals("auto", ignoreCase = true) -> {
+                updated = updated.copy(wallpaperId = "auto")
+                changed = true
+            }
+            remote.wallpaperId.isNotBlank() -> {
+                updated = updated.copy(wallpaperId = remote.wallpaperId.trim())
+                changed = true
+            }
+        }
+
+        if (remote.uiScalePercent != null) {
+            val clamped = remote.uiScalePercent.coerceIn(85, 120)
+            updated = updated.copy(uiScalePercent = clamped)
+            changed = true
+        }
+
+        val normalizedM3u = remote.m3uUrl.trim()
+        if (isHttpUrl(normalizedM3u)) {
+            shouldSyncIptv = true
+            val existingIdx = updated.playlists.indexOfFirst {
+                it.m3uUrl.trim().equals(normalizedM3u, ignoreCase = true)
+            }
+            val cleanEpg = remote.epgUrl.trim().takeIf { isHttpUrl(it) }.orEmpty()
+            if (existingIdx < 0) {
+                val added = PlaylistConfig(
+                    name = remote.m3uName.trim().ifBlank { "Minha lista IPTV" },
+                    m3uUrl = normalizedM3u,
+                    epgUrl = cleanEpg
                 )
+                updated = updated.copy(playlists = listOf(added) + updated.playlists)
+                changed = true
+            } else if (cleanEpg.isNotEmpty() && updated.playlists[existingIdx].epgUrl.isBlank()) {
+                val mutablePlaylists = updated.playlists.toMutableList()
+                mutablePlaylists[existingIdx] = mutablePlaylists[existingIdx].copy(epgUrl = cleanEpg)
+                updated = updated.copy(playlists = mutablePlaylists)
                 changed = true
             }
+        }
 
-            if (remote.wallpaperId.isNotBlank()) {
-                current = current.copy(wallpaperId = remote.wallpaperId)
-                changed = true
-            }
-
-            if (remote.m3uUrl.isNotBlank()) {
-                val normalized = remote.m3uUrl.trim()
-                val alreadyExists = current.playlists.any {
-                    it.m3uUrl.trim().equals(normalized, ignoreCase = true)
-                }
-                if (!alreadyExists) {
-                    val added = PlaylistConfig(
-                        name = "Minha lista IPTV",
-                        m3uUrl = normalized,
-                        epgUrl = remote.epgUrl.trim()
+        if (remote.addonUrls.isNotEmpty()) {
+            val mergedAddons = updated.addons.toMutableList()
+            val existingUrls = mergedAddons.map { it.manifestUrl.trim().lowercase() }.toMutableSet()
+            var addonsAdded = false
+            remote.addonUrls.forEach { rawUrl ->
+                val norm = rawUrl.trim()
+                if (isHttpUrl(norm) && norm.lowercase() !in existingUrls) {
+                    mergedAddons.add(
+                        AddonConfig(
+                            name = extractAddonLabel(norm),
+                            manifestUrl = norm,
+                            enabled = true
+                        )
                     )
-                    current = current.copy(playlists = listOf(added) + current.playlists)
-                    changed = true
+                    existingUrls.add(norm.lowercase())
+                    addonsAdded = true
                 }
             }
+            if (addonsAdded) {
+                updated = updated.copy(addons = mergedAddons)
+                changed = true
+            }
+        }
 
-            if (changed) {
-                configStore.save(current)
+        return InitialConfigMergeResult(
+            config = updated,
+            changed = changed,
+            shouldSyncIptv = shouldSyncIptv
+        )
+    }
+
+    private fun isHttpUrl(url: String): Boolean =
+        url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+
+    private fun extractAddonLabel(manifestUrl: String): String {
+        val host = runCatching { URI(manifestUrl).host.orEmpty() }
+            .getOrDefault("")
+            .removePrefix("www.")
+            .trim()
+        return if (host.isNotEmpty()) host else "Fonte personalizada"
+    }
+
+    private fun applyInitialRemoteConfig(context: Context, remote: InitialRemoteConfig) {
+        val appCtx = context.applicationContext
+        val mergeRes = runCatching {
+            val configStore = WiHubConfigStore(appCtx)
+            val res = mergeInitialRemoteConfig(configStore.load(), remote)
+            if (res.changed) {
+                configStore.save(res.config)
+            }
+            res
+        }.getOrNull()
+
+        if (mergeRes?.shouldSyncIptv == true) {
+            scope.launch {
+                runCatching { IptvRepository(appCtx).syncIfStale(force = true) }
             }
         }
     }
@@ -270,6 +399,7 @@ object BillingManager {
         val store = AccountSessionStore(context)
         store.clearSession()
         store.isAppsOnlyMode = false
+        onboardingDeferredThisProcess = false
         _snapshot.value = BillingSnapshot.unlinked()
     }
 
