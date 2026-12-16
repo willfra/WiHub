@@ -1,5 +1,6 @@
 package com.wihub.tv.ui
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.view.LayoutInflater
 import android.view.View
@@ -12,6 +13,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
 import coil.load
+import coil.memory.MemoryCache
 import com.wihub.tv.R
 import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.data.WatchProgressDatabase
@@ -229,6 +231,7 @@ class PosterCatalogAdapter(
         if (items == newItems) return
         val oldList = items
         val rankMode = showRankBadgesState
+        val failedSnapshot = snapshotFailedUrls()
         val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
             override fun getOldListSize(): Int = oldList.size
             override fun getNewListSize(): Int = newItems.size
@@ -238,19 +241,38 @@ class PosterCatalogAdapter(
                 return o.id == n.id && o.type == n.type
             }
             override fun areContentsTheSame(oldPos: Int, newPos: Int): Boolean {
-                if (rankMode && oldPos != newPos) return false
-                val o = oldList[oldPos]
-                val n = newItems[newPos]
-                return o.name == n.name &&
-                    o.posterUrl == n.posterUrl &&
-                    o.backgroundUrl == n.backgroundUrl &&
-                    o.imdbRating == n.imdbRating &&
-                    o.releaseInfo == n.releaseInfo &&
-                    o.releasedAt == n.releasedAt
+                return computeChangePayload(
+                    oldItem = oldList[oldPos],
+                    newItem = newItems[newPos],
+                    oldPos = oldPos,
+                    newPos = newPos,
+                    rankMode = rankMode,
+                    failedUrls = failedSnapshot
+                ) == null
+            }
+            override fun getChangePayload(oldPos: Int, newPos: Int): Any? {
+                return computeChangePayload(
+                    oldItem = oldList[oldPos],
+                    newItem = newItems[newPos],
+                    oldPos = oldPos,
+                    newPos = newPos,
+                    rankMode = rankMode,
+                    failedUrls = failedSnapshot
+                )
             }
         })
         items = newItems
         diff.dispatchUpdatesTo(this)
+    }
+
+    /**
+     * Replaces all items immediately without DiffUtil animations.
+     * Used when recycling shelf ViewHolders across different categories.
+     */
+    @SuppressLint("NotifyDataSetChanged")
+    fun replaceAllImmediate(newItems: List<MediaItemSummary>) {
+        items = newItems
+        notifyDataSetChanged()
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
@@ -282,13 +304,33 @@ class PosterCatalogAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.contains(PAYLOAD_BADGES)) {
-            val item = items[position]
-            holder.boundItem = item
-            bindBadges(holder, item, position)
+        if (payloads.isEmpty()) {
+            onBindViewHolder(holder, position)
             return
         }
-        onBindViewHolder(holder, position)
+        val flags = HashSet<String>()
+        payloads.forEach { p ->
+            when (p) {
+                is String -> flags.add(p)
+                is Iterable<*> -> p.forEach { elem -> if (elem is String) flags.add(elem) }
+            }
+        }
+        val known = flags.any { it == PAYLOAD_TEXT || it == PAYLOAD_IMAGE || it == PAYLOAD_BADGES }
+        if (!known) {
+            onBindViewHolder(holder, position)
+            return
+        }
+        val item = items[position]
+        holder.boundItem = item
+        if (PAYLOAD_TEXT in flags) {
+            holder.title.text = item.name
+        }
+        if (PAYLOAD_BADGES in flags) {
+            bindBadges(holder, item, position)
+        }
+        if (PAYLOAD_IMAGE in flags) {
+            bindPosterImage(holder, item)
+        }
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
@@ -299,21 +341,90 @@ class PosterCatalogAdapter(
         }
         holder.title.text = item.name
         bindBadges(holder, item, position)
+        bindPosterImage(holder, item)
+    }
 
-        val rawImg = item.posterUrl.ifBlank { item.backgroundUrl }
-        val img = ImageUrlOptimizer.optimizePosterUrl(rawImg)
-        if (img.isNotBlank()) {
-            val (wPx, hPx) = ImageUrlOptimizer.dpSizePx(
-                holder.itemView.resources.displayMetrics.density, 140, 208, 280, 416
-            )
-            holder.poster.load(img) {
-                crossfade(false)
-                bitmapConfig(Bitmap.Config.RGB_565)
-                size(wPx, hPx)
-            }
-        } else {
+    private fun bindPosterImage(holder: Holder, item: MediaItemSummary) {
+        val itemKey = itemKey(item)
+        val sameItem = holder.boundItemKey == itemKey
+        val previousCacheKey = if (sameItem) holder.loadedMemoryCacheKey else null
+        holder.boundItemKey = itemKey
+
+        val candidates = buildPosterFallbackChain(item, snapshotFailedUrls())
+        if (candidates.isEmpty()) {
             holder.poster.dispose()
-            holder.poster.setImageDrawable(null)
+            holder.poster.setImageResource(R.drawable.poster_placeholder_bg)
+            holder.loadedImageUrl = null
+            holder.loadedMemoryCacheKey = null
+            return
+        }
+
+        val targetUrl = candidates[0]
+        if (sameItem && holder.loadedImageUrl == targetUrl && holder.poster.drawable != null) {
+            return
+        }
+
+        val (wPx, hPx) = ImageUrlOptimizer.dpSizePx(
+            holder.itemView.resources.displayMetrics.density, 140, 208, 280, 416
+        )
+        loadCandidateAt(holder, itemKey, candidates, 0, previousCacheKey, wPx, hPx)
+    }
+
+    private fun loadCandidateAt(
+        holder: Holder,
+        itemKey: String,
+        candidates: List<String>,
+        index: Int,
+        previousCacheKey: MemoryCache.Key?,
+        wPx: Int,
+        hPx: Int
+    ) {
+        if (index !in candidates.indices) {
+            if (holder.boundItemKey == itemKey) {
+                holder.loadedImageUrl = null
+                holder.loadedMemoryCacheKey = null
+                holder.poster.setImageResource(R.drawable.poster_placeholder_bg)
+            }
+            return
+        }
+        val url = candidates[index]
+        val isLast = index == candidates.lastIndex
+        holder.poster.load(url) {
+            crossfade(false)
+            bitmapConfig(Bitmap.Config.RGB_565)
+            size(wPx, hPx)
+            if (previousCacheKey != null) {
+                placeholderMemoryCacheKey(previousCacheKey)
+            } else {
+                placeholder(R.drawable.poster_placeholder_bg)
+            }
+            if (isLast) {
+                error(R.drawable.poster_placeholder_bg)
+            }
+            listener(
+                onSuccess = { _, result ->
+                    if (holder.boundItemKey == itemKey) {
+                        holder.loadedImageUrl = url
+                        holder.loadedMemoryCacheKey = result.memoryCacheKey
+                    }
+                },
+                onError = { _, _ ->
+                    markUrlFailed(url)
+                    if (holder.boundItemKey == itemKey) {
+                        if (!isLast) {
+                            holder.poster.post {
+                                if (holder.boundItemKey == itemKey) {
+                                    loadCandidateAt(holder, itemKey, candidates, index + 1, previousCacheKey, wPx, hPx)
+                                }
+                            }
+                        } else {
+                            holder.loadedImageUrl = null
+                            holder.loadedMemoryCacheKey = null
+                            holder.poster.setImageResource(R.drawable.poster_placeholder_bg)
+                        }
+                    }
+                }
+            )
         }
     }
 
@@ -360,6 +471,11 @@ class PosterCatalogAdapter(
 
     override fun onViewRecycled(holder: Holder) {
         holder.boundItem = null
+        holder.boundItemKey = null
+        holder.loadedImageUrl = null
+        holder.loadedMemoryCacheKey = null
+        holder.poster.dispose()
+        holder.poster.setImageDrawable(null)
         InlineTrailerController.resetCardViewToPortrait(holder.itemView)
         super.onViewRecycled(holder)
     }
@@ -368,6 +484,9 @@ class PosterCatalogAdapter(
 
     class Holder(v: View) : RecyclerView.ViewHolder(v) {
         var boundItem: MediaItemSummary? = null
+        var boundItemKey: String? = null
+        var loadedImageUrl: String? = null
+        var loadedMemoryCacheKey: MemoryCache.Key? = null
         val poster: ImageView = v.findViewById(R.id.posterImage)
         val title: TextView = v.findViewById(R.id.posterTitle)
         val rankBadge: TextView = v.findViewById(R.id.posterRankBadge)
@@ -378,6 +497,101 @@ class PosterCatalogAdapter(
     }
 
     companion object {
-        private const val PAYLOAD_BADGES = "badges"
+        const val PAYLOAD_TEXT = "text"
+        const val PAYLOAD_IMAGE = "image"
+        const val PAYLOAD_BADGES = "badges"
+
+        private const val MAX_FAILED_URLS = 256
+        private val failedUrlsLock = Any()
+        private val failedPosterUrls = object : LinkedHashMap<String, Boolean>(MAX_FAILED_URLS, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean {
+                return size > MAX_FAILED_URLS
+            }
+        }
+
+        private fun itemKey(item: MediaItemSummary): String =
+            "${item.type.lowercase()}:${item.id.trim().lowercase()}"
+
+        fun markUrlFailed(url: String) {
+            val clean = url.trim()
+            if (clean.isEmpty()) return
+            synchronized(failedUrlsLock) {
+                failedPosterUrls[clean] = true
+            }
+        }
+
+        fun isUrlFailed(url: String): Boolean {
+            val clean = url.trim()
+            if (clean.isEmpty()) return false
+            synchronized(failedUrlsLock) {
+                return failedPosterUrls.containsKey(clean)
+            }
+        }
+
+        fun failedUrlCount(): Int = synchronized(failedUrlsLock) { failedPosterUrls.size }
+
+        internal fun clearFailedUrlsForTest() {
+            synchronized(failedUrlsLock) {
+                failedPosterUrls.clear()
+            }
+        }
+
+        private fun snapshotFailedUrls(): Set<String> = synchronized(failedUrlsLock) {
+            if (failedPosterUrls.isEmpty()) emptySet() else failedPosterUrls.keys.toHashSet()
+        }
+
+        /**
+         * Builds the ordered poster fallback chain skipping URLs known to have failed:
+         * 1. Optimized primary poster URL
+         * 2. Metahub IMDb fallback poster URL (for `tt...` IDs)
+         * 3. Optimized backdrop URL
+         */
+        fun buildPosterFallbackChain(
+            item: MediaItemSummary,
+            failedUrls: Set<String> = emptySet()
+        ): List<String> {
+            val chain = ArrayList<String>(3)
+            fun addIfValid(url: String?) {
+                val clean = url?.trim().orEmpty()
+                if (clean.isNotEmpty() && clean !in failedUrls && clean !in chain) {
+                    chain.add(clean)
+                }
+            }
+            addIfValid(ImageUrlOptimizer.optimizePosterUrl(item.posterUrl))
+            addIfValid(item.fallbackPosterUrl())
+            addIfValid(ImageUrlOptimizer.optimizeBackdropUrl(item.backgroundUrl))
+            return chain
+        }
+
+        /**
+         * Pure DiffUtil change-payload calculation so title-only or badge-only updates
+         * never trigger a poster image reload.
+         */
+        fun computeChangePayload(
+            oldItem: MediaItemSummary,
+            newItem: MediaItemSummary,
+            oldPos: Int,
+            newPos: Int,
+            rankMode: Boolean,
+            failedUrls: Set<String> = emptySet()
+        ): Set<String>? {
+            val payloads = LinkedHashSet<String>(3)
+            if (oldItem.name != newItem.name) {
+                payloads.add(PAYLOAD_TEXT)
+            }
+            val oldImg = buildPosterFallbackChain(oldItem, failedUrls).firstOrNull().orEmpty()
+            val newImg = buildPosterFallbackChain(newItem, failedUrls).firstOrNull().orEmpty()
+            if (oldImg != newImg) {
+                payloads.add(PAYLOAD_IMAGE)
+            }
+            val badgesChanged = (rankMode && oldPos != newPos) ||
+                oldItem.imdbRating != newItem.imdbRating ||
+                oldItem.releaseInfo != newItem.releaseInfo ||
+                oldItem.releasedAt != newItem.releasedAt
+            if (badgesChanged) {
+                payloads.add(PAYLOAD_BADGES)
+            }
+            return if (payloads.isEmpty()) null else payloads
+        }
     }
 }

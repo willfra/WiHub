@@ -23,6 +23,15 @@ data class MediaItemSummary(
         return posterUrl
     }
 
+    fun fallbackPosterUrl(): String? {
+        val imdbId = id.substringBefore(":").trim()
+        return if (imdbId.startsWith("tt", ignoreCase = true) && imdbId.length > 2) {
+            "https://images.metahub.space/poster/medium/$imdbId/img"
+        } else {
+            null
+        }
+    }
+
     fun fallbackPoster(): String = posterUrl
     fun typeLabelPt(): String = if (type == "series") "Série" else "Filme"
 

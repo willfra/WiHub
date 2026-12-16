@@ -42,6 +42,21 @@ object NetworkModule {
         maxRequestsPerHost = 10
     }
 
+    private val coilDispatcher = Dispatcher().apply {
+        maxRequests = 12
+        maxRequestsPerHost = 6
+    }
+
+    private val catalogDispatcher = Dispatcher().apply {
+        maxRequests = 10
+        maxRequestsPerHost = 5
+    }
+
+    private val iptvDispatcher = Dispatcher().apply {
+        maxRequests = 3
+        maxRequestsPerHost = 2
+    }
+
     private val streamDispatcher = Dispatcher().apply {
         maxRequests = 24
         maxRequestsPerHost = 12
@@ -128,9 +143,10 @@ object NetworkModule {
 
     val catalogClient: OkHttpClient by lazy {
         baseClient.newBuilder()
-            .dispatcher(sharedDispatcher)
+            .dispatcher(catalogDispatcher)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(16, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .cache(httpCache)
             .build()
@@ -157,10 +173,11 @@ object NetworkModule {
 
     val iptvClient: OkHttpClient by lazy {
         baseClient.newBuilder()
+            .dispatcher(iptvDispatcher)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
-            .cache(httpCache)
+            .cache(null)
             .build()
     }
 
@@ -193,6 +210,7 @@ object NetworkModule {
 
     val coilClient: OkHttpClient by lazy {
         baseClient.newBuilder()
+            .dispatcher(coilDispatcher)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .followRedirects(true)

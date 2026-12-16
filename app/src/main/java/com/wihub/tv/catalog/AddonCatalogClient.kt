@@ -66,8 +66,16 @@ class AddonCatalogClient {
      * Portuguese titles, posters, and synopses whenever available.
      */
     suspend fun buildPortugueseIndex(type: String): Map<String, MediaItemSummary> = coroutineScope {
-        val popDef = async { fetchCatalog(type, "populares_fenix", FENIXFLIX_MANIFEST, limit = 40) }
-        val recDef = async { fetchCatalog(type, "recentes_servidor", FENIXFLIX_MANIFEST, limit = 40) }
+        val popDef = async {
+            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                fetchCatalog(type, "populares_fenix", FENIXFLIX_MANIFEST, limit = 40)
+            }.orEmpty()
+        }
+        val recDef = async {
+            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                fetchCatalog(type, "recentes_servidor", FENIXFLIX_MANIFEST, limit = 40)
+            }.orEmpty()
+        }
         val map = HashMap<String, MediaItemSummary>()
         (popDef.await() + recDef.await()).forEach { item ->
             val key = item.id.trim().lowercase()
@@ -111,9 +119,17 @@ class AddonCatalogClient {
         ptIndex: Map<String, MediaItemSummary> = emptyMap(),
         limit: Int = 20
     ): List<MediaItemSummary> = coroutineScope {
-        val yearDef = async { fetchCatalog(type, "year", CINEMETA_MANIFEST, limit = 36) }
+        val yearDef = async {
+            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                fetchCatalog(type, "year", CINEMETA_MANIFEST, limit = 36)
+            }.orEmpty()
+        }
         val imdbCatId = if (type == "series") "imdb-series-catalog" else "imdb-movie-catalog"
-        val extraDef = async { fetchCatalog(type, imdbCatId, IMDB_CATALOGS_MANIFEST, limit = 24) }
+        val extraDef = async {
+            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                fetchCatalog(type, imdbCatId, IMDB_CATALOGS_MANIFEST, limit = 24)
+            }.orEmpty()
+        }
         CatalogAggregator.buildYearReleases(
             imdbYearItems = yearDef.await(),
             imdbExtraItems = extraDef.await(),
@@ -137,25 +153,27 @@ class AddonCatalogClient {
         }
         val jobs = streamAddons.map { addon ->
             async {
-                val url = addon.manifestUrl
-                when {
-                    url.contains("fenixflix", ignoreCase = true) -> {
-                        fetchCatalog(type, "recentes_servidor", url, limit = 20)
+                withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                    val url = addon.manifestUrl
+                    when {
+                        url.contains("fenixflix", ignoreCase = true) -> {
+                            fetchCatalog(type, "recentes_servidor", url, limit = 20)
+                        }
+                        url.contains("iracemaflix", ignoreCase = true) -> {
+                            val catId = if (type == "series") "m3u-series" else "m3u-movies"
+                            fetchCatalog(type, catId, url, limit = 20)
+                        }
+                        url.contains("stremio-brazilian-addon", ignoreCase = true) -> {
+                            if (type == "movie") fetchCatalog("movie", "BrazilianCatalog", url, limit = 20)
+                            else emptyList()
+                        }
+                        else -> {
+                            // Discover first matching catalog from custom user add-on manifest
+                            val discovered = discoverCatalogId(url, type)
+                            if (discovered != null) fetchCatalog(type, discovered, url, limit = 20) else emptyList()
+                        }
                     }
-                    url.contains("iracemaflix", ignoreCase = true) -> {
-                        val catId = if (type == "series") "m3u-series" else "m3u-movies"
-                        fetchCatalog(type, catId, url, limit = 20)
-                    }
-                    url.contains("stremio-brazilian-addon", ignoreCase = true) -> {
-                        if (type == "movie") fetchCatalog("movie", "BrazilianCatalog", url, limit = 20)
-                        else emptyList()
-                    }
-                    else -> {
-                        // Discover first matching catalog from custom user add-on manifest
-                        val discovered = discoverCatalogId(url, type)
-                        if (discovered != null) fetchCatalog(type, discovered, url, limit = 20) else emptyList()
-                    }
-                }
+                }.orEmpty()
             }
         }
         val perSource = jobs.awaitAll()
@@ -197,7 +215,8 @@ class AddonCatalogClient {
     suspend fun fetchMeta(
         type: String,
         mediaId: String,
-        manifestUrl: String = FENIXFLIX_MANIFEST
+        manifestUrl: String = FENIXFLIX_MANIFEST,
+        skipCinemetaEpisodeFallback: Boolean = false
     ): MediaDetails? = withContext(Dispatchers.IO) {
         val targetManifest = manifestUrl.ifBlank { FENIXFLIX_MANIFEST }
         val primaryUrl = endpointUrl(targetManifest, "meta/$type/$mediaId.json")
@@ -205,6 +224,10 @@ class AddonCatalogClient {
 
         // Proprietary IDs (e.g., Iracemaflix xtream-movie-source-...) only exist in their own add-on
         if (!mediaId.startsWith("tt", ignoreCase = true)) {
+            return@withContext primary
+        }
+
+        if (skipCinemetaEpisodeFallback) {
             return@withContext primary
         }
 
@@ -322,6 +345,7 @@ class AddonCatalogClient {
     }
 
     companion object {
+        private const val SOURCE_TIMEOUT_MS = 7_000L
         const val CINEMETA_MANIFEST = "https://v3-cinemeta.strem.io/manifest.json"
         const val FENIXFLIX_MANIFEST =
             "https://fenixflix.fenixhub.online/qualities=1080p,720p,480p,4k%7Caudio=dub,leg,dual%7Ccatalogs=populares_fenix,recentes_servidor%7Cfallback=1/manifest.json"
