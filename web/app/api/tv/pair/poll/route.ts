@@ -1,6 +1,14 @@
 import { NextResponse } from "next/server";
-import { getSql } from "@/lib/db";
-import { issueSignedLicenseForDevice } from "@/lib/entitlement";
+import { ensureOnboardingSchema, getSql } from "@/lib/db";
+import { issueSignedLicenseForDevice, type TrialDenialReason } from "@/lib/entitlement";
+import { getUserTvPreferences, sanitizeTvPreferences } from "@/lib/preferences";
+
+function parseTrialDenialReason(raw: unknown): TrialDenialReason | null {
+  if (raw === "account_used" || raw === "device_used" || raw === "already_active") {
+    return raw;
+  }
+  return null;
+}
 
 export async function GET(req: Request) {
   try {
@@ -11,8 +19,11 @@ export async function GET(req: Request) {
     }
 
     const sql = getSql();
+    await ensureOnboardingSchema(sql);
+
     const rows = await sql`
-      SELECT id, status, approved_user_id, issued_device_id, issued_device_token, initial_config_json, expires_at
+      SELECT id, status, approved_user_id, issued_device_id, issued_device_token,
+             initial_config_json, trial_granted, trial_denial_reason, expires_at
       FROM device_pairings
       WHERE device_code = ${deviceCode}
       LIMIT 1
@@ -30,6 +41,17 @@ export async function GET(req: Request) {
       return NextResponse.json({ status: "PENDING" });
     }
 
+    const trialGranted = Boolean(row.trial_granted);
+    const trialDenialReason = parseTrialDenialReason(row.trial_denial_reason);
+
+    if (row.status === "CONSUMED") {
+      return NextResponse.json({
+        status: "CONSUMED",
+        trialGranted,
+        trialDenialReason,
+      });
+    }
+
     if (row.status !== "APPROVED" || !row.approved_user_id || !row.issued_device_id || !row.issued_device_token) {
       return NextResponse.json({ status: String(row.status) });
     }
@@ -37,7 +59,15 @@ export async function GET(req: Request) {
     const userId = row.approved_user_id as string;
     const deviceId = row.issued_device_id as string;
     const deviceToken = row.issued_device_token as string;
-    const initialConfig = row.initial_config_json ?? null;
+
+    let initialConfig = row.initial_config_json
+      ? sanitizeTvPreferences(row.initial_config_json)
+      : null;
+
+    if (!initialConfig) {
+      const saved = await getUserTvPreferences(userId);
+      initialConfig = saved?.config ?? null;
+    }
 
     // Consume the pairing token so raw deviceToken is only transmitted once
     await sql`
@@ -59,6 +89,8 @@ export async function GET(req: Request) {
       licenseToken: licensed.token,
       entitlementStatus: licensed.computed.status,
       daysRemaining: licensed.computed.daysRemaining,
+      trialGranted,
+      trialDenialReason,
       initialConfig,
     });
   } catch (err) {

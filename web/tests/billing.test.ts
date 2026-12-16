@@ -8,7 +8,18 @@ import {
   verifyPassword,
 } from "@/lib/crypto";
 import { buildEconomyReport } from "@/lib/economy";
-import { computeEntitlement, computeExtendedPaidUntil, DAY_MS } from "@/lib/entitlement";
+import {
+  computeEntitlement,
+  computeExtendedPaidUntil,
+  DAY_MS,
+  evaluatePairingTrialOutcome,
+} from "@/lib/entitlement";
+import {
+  mergeTvPreferences,
+  resolveWeatherCoordinatesIfNeeded,
+  sanitizeTvPreferences,
+} from "@/lib/preferences";
+import { ALL_FIXED_WALLPAPERS } from "@/lib/wallpapers";
 import { verifyMercadoPagoWebhookSignature } from "@/lib/payments/mercadopago";
 import { parseBrlToCents, validateSupportAmount } from "@/lib/payments/provider";
 
@@ -164,5 +175,213 @@ describe("Pay-What-You-Want Payments, Economy & Mercado Pago Webhook", () => {
     expect(verifyPassword("", hashA)).toBe(false);
     expect(verifyPassword("MinhaSenhaForte123!", null)).toBe(false);
     expect(verifyPassword("MinhaSenhaForte123!", "invalid-format")).toBe(false);
+  });
+});
+
+describe("Onboarding Cloud Preferences & Sanitization", () => {
+  it("sanitizes all canonical fields, clamps uiScalePercent (85..120), filters URLs and keeps legacy aliases", () => {
+    const rawAddons = Array.from({ length: 14 }, (_, i) => `https://addon${i}.example.com/manifest.json`);
+    rawAddons.unshift("javascript:alert(1)", "ftp://invalid.example.com/x", "HTTPS://ADDON0.EXAMPLE.COM/manifest.json");
+
+    const clean = sanitizeTvPreferences({
+      weatherCity: "  Cascavel  ",
+      weatherLat: -24.9555,
+      weatherLon: -53.4552,
+      weatherAuto: false,
+      wallpaperMode: "fixed",
+      wallpaperId: "night_ginkgo",
+      uiScalePercent: 145,
+      m3uUrl: "https://iptv.example.com/lista.m3u",
+      m3uName: "  Minha TV Casa  ",
+      epgUrl: "ftp://bad.example.com/epg.xml",
+      addonUrls: rawAddons,
+    });
+
+    expect(clean.weatherCity).toBe("Cascavel");
+    expect(clean.weatherLat).toBe(-24.9555);
+    expect(clean.weatherLon).toBe(-53.4552);
+    expect(clean.cityName).toBe("Cascavel");
+    expect(clean.latitude).toBe(-24.9555);
+    expect(clean.longitude).toBe(-53.4552);
+    expect(clean.weatherAuto).toBe(false);
+    expect(clean.wallpaperMode).toBe("fixed");
+    expect(clean.wallpaperId).toBe("night_ginkgo");
+    expect(clean.uiScalePercent).toBe(120);
+    expect(clean.m3uUrl).toBe("https://iptv.example.com/lista.m3u");
+    expect(clean.m3uName).toBe("Minha TV Casa");
+    expect(clean.epgUrl).toBe("");
+    expect(clean.addonUrls).toHaveLength(10);
+    expect(clean.addonUrls[0]).toBe("HTTPS://ADDON0.EXAMPLE.COM/manifest.json");
+    expect(clean.addonUrls.some((u) => u.startsWith("javascript:") || u.startsWith("ftp:"))).toBe(false);
+
+    // Lower clamp + invalid wallpaper fallback + weatherAuto clearing
+    const clampedLow = sanitizeTvPreferences({
+      weatherCity: "Curitiba",
+      weatherLat: -25.42,
+      weatherLon: -49.27,
+      weatherAuto: true,
+      wallpaperId: "non_existent_wallpaper",
+      uiScalePercent: 50,
+    });
+    expect(clampedLow.weatherAuto).toBe(true);
+    expect(clampedLow.weatherCity).toBe("");
+    expect(clampedLow.weatherLat).toBeNull();
+    expect(clampedLow.weatherLon).toBeNull();
+    expect(clampedLow.wallpaperMode).toBe("auto");
+    expect(clampedLow.wallpaperId).toBe("auto");
+    expect(clampedLow.uiScalePercent).toBe(85);
+  });
+
+  it("accepts all 19 WallpaperCatalog IDs and legacy cityName/latitude/longitude keys", () => {
+    expect(ALL_FIXED_WALLPAPERS).toHaveLength(19);
+    for (const w of ALL_FIXED_WALLPAPERS) {
+      const p = sanitizeTvPreferences({ wallpaperId: w.id });
+      expect(p.wallpaperId).toBe(w.id);
+      expect(p.wallpaperMode).toBe("fixed");
+    }
+
+    const legacy = sanitizeTvPreferences({
+      cityName: "Curitiba",
+      latitude: -25.4284,
+      longitude: -49.2733,
+      wallpaperId: "day_ribbon_aqua",
+    });
+    expect(legacy.weatherAuto).toBe(false);
+    expect(legacy.weatherCity).toBe("Curitiba");
+    expect(legacy.weatherLat).toBe(-25.4284);
+    expect(legacy.weatherLon).toBe(-49.2733);
+    expect(legacy.wallpaperMode).toBe("fixed");
+  });
+
+  it("geocodes missing lat/lon via Open-Meteo and falls back silently without fake coords", async () => {
+    const missingCoords = sanitizeTvPreferences({
+      weatherCity: "Cascavel",
+      weatherAuto: false,
+    });
+    expect(missingCoords.weatherLat).toBeNull();
+    expect(missingCoords.weatherLon).toBeNull();
+
+    const okFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          results: [{ name: "Cascavel", latitude: -24.9555, longitude: -53.4552 }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )) as unknown as typeof fetch;
+
+    const resolved = await resolveWeatherCoordinatesIfNeeded(missingCoords, okFetch);
+    expect(resolved.weatherLat).toBe(-24.9555);
+    expect(resolved.weatherLon).toBe(-53.4552);
+    expect(resolved.latitude).toBe(-24.9555);
+    expect(resolved.longitude).toBe(-53.4552);
+
+    const failFetch = (async () => {
+      throw new Error("network timeout");
+    }) as unknown as typeof fetch;
+    const failed = await resolveWeatherCoordinatesIfNeeded(missingCoords, failFetch);
+    expect(failed.weatherLat).toBeNull();
+    expect(failed.weatherLon).toBeNull();
+  });
+
+  it("merges saved cloud preferences safely with useSavedPreferences and clears stale coords on city change", () => {
+    const saved = sanitizeTvPreferences({
+      weatherCity: "Curitiba",
+      weatherLat: -25.4284,
+      weatherLon: -49.2733,
+      weatherAuto: false,
+      wallpaperId: "night_spiral",
+      uiScalePercent: 110,
+      m3uUrl: "https://iptv.example.com/mine.m3u",
+      m3uName: "Casa",
+      epgUrl: "https://iptv.example.com/epg.xml",
+      addonUrls: ["https://addon.example.com/manifest.json"],
+    });
+
+    // Empty payload + useSavedPreferences preserves everything
+    const restored = mergeTvPreferences(
+      saved,
+      { weatherCity: "", m3uUrl: "", addonUrls: [] },
+      { useSavedPreferences: true }
+    );
+    expect(restored.weatherCity).toBe("Curitiba");
+    expect(restored.weatherLat).toBe(-25.4284);
+    expect(restored.wallpaperId).toBe("night_spiral");
+    expect(restored.uiScalePercent).toBe(110);
+    expect(restored.m3uUrl).toBe("https://iptv.example.com/mine.m3u");
+    expect(restored.addonUrls).toEqual(["https://addon.example.com/manifest.json"]);
+
+    // Changing city without coords clears old Curitiba coords so geocoder can resolve Floripa
+    const cityChanged = mergeTvPreferences(saved, { weatherCity: "Florianópolis" });
+    expect(cityChanged.weatherCity).toBe("Florianópolis");
+    expect(cityChanged.weatherLat).toBeNull();
+    expect(cityChanged.weatherLon).toBeNull();
+    expect(cityChanged.wallpaperId).toBe("night_spiral");
+    expect(cityChanged.uiScalePercent).toBe(110);
+
+    // Explicitly clearing M3U without useSavedPreferences clears it
+    const clearedM3u = mergeTvPreferences(saved, { m3uUrl: "", addonUrls: [] });
+    expect(clearedM3u.m3uUrl).toBe("");
+    expect(clearedM3u.m3uName).toBe("");
+    expect(clearedM3u.addonUrls).toEqual([]);
+  });
+});
+
+describe("Pairing Trial Grant & Denial Reasons", () => {
+  it("returns trialGranted=true only for fresh account + fresh device", () => {
+    expect(
+      evaluatePairingTrialOutcome({
+        isExempt: false,
+        currentStatus: "STREAMING_PAUSED",
+        trialUsed: false,
+        deviceClaimedNow: true,
+      })
+    ).toEqual({ trialGranted: true, trialDenialReason: null });
+  });
+
+  it("reports account_used, device_used and already_active accurately", () => {
+    expect(
+      evaluatePairingTrialOutcome({
+        isExempt: false,
+        currentStatus: "STREAMING_PAUSED",
+        trialUsed: true,
+        deviceClaimedNow: false,
+      })
+    ).toEqual({ trialGranted: false, trialDenialReason: "account_used" });
+
+    expect(
+      evaluatePairingTrialOutcome({
+        isExempt: false,
+        currentStatus: "STREAMING_PAUSED",
+        trialUsed: false,
+        deviceClaimedNow: false,
+      })
+    ).toEqual({ trialGranted: false, trialDenialReason: "device_used" });
+
+    expect(
+      evaluatePairingTrialOutcome({
+        isExempt: false,
+        currentStatus: "ACTIVE",
+        trialUsed: true,
+        deviceClaimedNow: false,
+      })
+    ).toEqual({ trialGranted: false, trialDenialReason: "already_active" });
+
+    expect(
+      evaluatePairingTrialOutcome({
+        isExempt: false,
+        currentStatus: "TRIAL",
+        trialUsed: true,
+        deviceClaimedNow: false,
+      })
+    ).toEqual({ trialGranted: false, trialDenialReason: "already_active" });
+
+    expect(
+      evaluatePairingTrialOutcome({
+        isExempt: true,
+        currentStatus: "EXEMPT",
+        trialUsed: false,
+        deviceClaimedNow: false,
+      })
+    ).toEqual({ trialGranted: false, trialDenialReason: "already_active" });
   });
 });

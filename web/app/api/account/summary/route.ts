@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
-import { getSql } from "@/lib/db";
+import { ensureOnboardingSchema, getSql } from "@/lib/db";
 import { buildEconomyReport } from "@/lib/economy";
 import { getUserEntitlement, MAX_DEVICES_PER_USER } from "@/lib/entitlement";
 import { isSandboxPaymentMode } from "@/lib/payments/mercadopago";
+import { sanitizeTvPreferences } from "@/lib/preferences";
 
 export async function GET() {
   try {
@@ -12,12 +13,14 @@ export async function GET() {
       return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
     }
     const sql = getSql();
+    await ensureOnboardingSchema(sql);
+
     const ent = await getUserEntitlement(user.id);
     if (!ent) {
       return NextResponse.json({ error: "Conta não encontrada." }, { status: 404 });
     }
 
-    const [devices, payments, usageRows] = await Promise.all([
+    const [devices, payments, usageRows, prefRows] = await Promise.all([
       sql`
         SELECT id, device_name, app_version, last_seen_at, created_at
         FROM devices
@@ -37,6 +40,12 @@ export async function GET() {
         WHERE user_id = ${user.id}
         LIMIT 1
       `,
+      sql`
+        SELECT config_json, updated_at
+        FROM user_tv_preferences
+        WHERE user_id = ${user.id}
+        LIMIT 1
+      `,
     ]);
 
     const usage = usageRows[0]
@@ -46,6 +55,9 @@ export async function GET() {
           liveSessions30d: Number(usageRows[0].live_sessions_30d ?? 0),
         }
       : { titlesWatched30d: 0, minutesWatched30d: 0, liveSessions30d: 0 };
+
+    const savedPreferences = prefRows[0] ? sanitizeTvPreferences(prefRows[0].config_json) : null;
+    const savedPreferencesUpdatedAt = prefRows[0]?.updated_at ? String(prefRows[0].updated_at) : null;
 
     return NextResponse.json({
       user: {
@@ -68,6 +80,8 @@ export async function GET() {
       maxDevices: MAX_DEVICES_PER_USER,
       devices,
       payments,
+      savedPreferences,
+      savedPreferencesUpdatedAt,
       sandboxMode: isSandboxPaymentMode(),
       mpPublicKey: process.env.NEXT_PUBLIC_MERCADOPAGO_PUBLIC_KEY?.trim() || "",
     });

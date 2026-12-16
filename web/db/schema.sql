@@ -65,10 +65,14 @@ CREATE TABLE IF NOT EXISTS device_pairings (
   issued_device_id UUID REFERENCES devices(id) ON DELETE SET NULL,
   issued_device_token TEXT,
   initial_config_json JSONB,
+  trial_granted BOOLEAN,
+  trial_denial_reason TEXT,
   expires_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_device_pairings_expires ON device_pairings(expires_at);
+ALTER TABLE device_pairings ADD COLUMN IF NOT EXISTS trial_granted BOOLEAN;
+ALTER TABLE device_pairings ADD COLUMN IF NOT EXISTS trial_denial_reason TEXT;
 
 CREATE TABLE IF NOT EXISTS subscriptions (
   user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -110,4 +114,10 @@ CREATE TABLE IF NOT EXISTS support_handoff_tokens (
   expires_at TIMESTAMPTZ NOT NULL,
   consumed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS user_tv_preferences (
+  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  config_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

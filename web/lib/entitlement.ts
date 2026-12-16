@@ -16,6 +16,43 @@ export type AccessState =
   | "GRACE_PERIOD"
   | "STREAMING_PAUSED";
 
+export type TrialDenialReason = "account_used" | "device_used" | "already_active";
+
+export interface PairingTrialDecision {
+  trialGranted: boolean;
+  trialDenialReason: TrialDenialReason | null;
+}
+
+/**
+ * Pure decision rule for whether pairing a TV grants a new 30-day free trial
+ * or explains clearly why no new trial was granted.
+ */
+export function evaluatePairingTrialOutcome(params: {
+  isExempt: boolean;
+  currentStatus: AccessState;
+  trialUsed: boolean;
+  deviceClaimedNow: boolean;
+}): PairingTrialDecision {
+  if (
+    params.isExempt ||
+    params.currentStatus === "EXEMPT" ||
+    params.currentStatus === "ACTIVE" ||
+    params.currentStatus === "TRIAL"
+  ) {
+    return { trialGranted: false, trialDenialReason: "already_active" };
+  }
+
+  if (params.trialUsed) {
+    return { trialGranted: false, trialDenialReason: "account_used" };
+  }
+
+  if (params.deviceClaimedNow) {
+    return { trialGranted: true, trialDenialReason: null };
+  }
+
+  return { trialGranted: false, trialDenialReason: "device_used" };
+}
+
 export interface EntitlementInput {
   isExempt: boolean;
   trialEndsAtMs: number | null;

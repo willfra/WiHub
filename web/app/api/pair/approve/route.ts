@@ -1,8 +1,23 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
-import { getSql } from "@/lib/db";
+import { ensureOnboardingSchema, getSql } from "@/lib/db";
 import { normalizeUserCode, randomTokenHex, sha256Hex } from "@/lib/crypto";
-import { DAY_MS, MAX_DEVICES_PER_USER, TRIAL_DAYS } from "@/lib/entitlement";
+import {
+  DAY_MS,
+  evaluatePairingTrialOutcome,
+  getUserEntitlement,
+  MAX_DEVICES_PER_USER,
+  TRIAL_DAYS,
+} from "@/lib/entitlement";
+import {
+  getUserTvPreferences,
+  hasAnyPreferenceField,
+  mergeTvPreferences,
+  resolveWeatherCoordinatesIfNeeded,
+  type RawTvPreferencesInput,
+  type TvPreferences,
+  upsertUserTvPreferences,
+} from "@/lib/preferences";
 
 export async function POST(req: Request) {
   try {
@@ -14,14 +29,8 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       userCode?: string;
       replaceDeviceId?: string;
-      initialConfig?: {
-        cityName?: string;
-        latitude?: number;
-        longitude?: number;
-        wallpaperId?: string;
-        m3uUrl?: string;
-        epgUrl?: string;
-      };
+      useSavedPreferences?: boolean;
+      initialConfig?: RawTvPreferencesInput | null;
     };
 
     const code = normalizeUserCode(body.userCode ?? "");
@@ -30,6 +39,8 @@ export async function POST(req: Request) {
     }
 
     const sql = getSql();
+    await ensureOnboardingSchema(sql);
+
     const pairRows = await sql`
       SELECT id, device_hash, device_name, app_version, status, expires_at
       FROM device_pairings
@@ -86,9 +97,19 @@ export async function POST(req: Request) {
       );
     }
 
+    // Evaluate current entitlement BEFORE attempting to grant trial so already-active
+    // accounts receive `already_active` instead of consuming a device claim or misreporting.
+    const preEntitlement = await getUserEntitlement(user.id);
+    const currentStatus = preEntitlement?.computed.status ?? "STREAMING_PAUSED";
+    const isAlreadyActive =
+      user.isExempt ||
+      currentStatus === "EXEMPT" ||
+      currentStatus === "ACTIVE" ||
+      currentStatus === "TRIAL";
+
     // Anti-abuse 30-day free trial: only granted if NEITHER the account NOR the physical TV claimed trial before
-    let trialGranted = false;
-    if (!user.trialUsed && !user.isExempt) {
+    let deviceClaimedNow = false;
+    if (!isAlreadyActive && !user.trialUsed) {
       const claimAttempt = await sql`
         INSERT INTO trial_device_claims (device_hash, first_user_id)
         VALUES (${deviceHash}, ${user.id})
@@ -105,9 +126,16 @@ export async function POST(req: Request) {
           SET trial_ends_at = COALESCE(subscriptions.trial_ends_at, ${trialEndsIso}),
               updated_at = NOW()
         `;
-        trialGranted = true;
+        deviceClaimedNow = true;
       }
     }
+
+    const trialDecision = evaluatePairingTrialOutcome({
+      isExempt: user.isExempt,
+      currentStatus,
+      trialUsed: user.trialUsed,
+      deviceClaimedNow,
+    });
 
     const rawDeviceToken = randomTokenHex(32);
     const insertedDev = await sql`
@@ -117,18 +145,23 @@ export async function POST(req: Request) {
     `;
     const deviceId = insertedDev[0].id as string;
 
-    // Sanitize optional initial setup config chosen on mobile
-    const cfg = body.initialConfig;
-    const cleanConfig = cfg
-      ? {
-          cityName: typeof cfg.cityName === "string" ? cfg.cityName.trim().slice(0, 60) : "",
-          latitude: typeof cfg.latitude === "number" && Number.isFinite(cfg.latitude) ? cfg.latitude : null,
-          longitude: typeof cfg.longitude === "number" && Number.isFinite(cfg.longitude) ? cfg.longitude : null,
-          wallpaperId: typeof cfg.wallpaperId === "string" ? cfg.wallpaperId.trim().slice(0, 40) : "auto",
-          m3uUrl: typeof cfg.m3uUrl === "string" && /^https?:\/\//i.test(cfg.m3uUrl.trim()) ? cfg.m3uUrl.trim().slice(0, 500) : "",
-          epgUrl: typeof cfg.epgUrl === "string" && /^https?:\/\//i.test(cfg.epgUrl.trim()) ? cfg.epgUrl.trim().slice(0, 500) : "",
-        }
-      : null;
+    // Load saved cloud preferences, merge with incoming wizard choices, geocode city if coords missing, and persist
+    const existingSaved = await getUserTvPreferences(user.id);
+    const savedConfig = existingSaved?.config ?? null;
+    const incomingHasFields = hasAnyPreferenceField(body.initialConfig);
+
+    let finalConfig: TvPreferences | null = null;
+    if (incomingHasFields || body.useSavedPreferences || savedConfig) {
+      const merged = mergeTvPreferences(savedConfig, body.initialConfig, {
+        useSavedPreferences: Boolean(body.useSavedPreferences),
+      });
+      const resolved = await resolveWeatherCoordinatesIfNeeded(merged);
+      if (incomingHasFields || !savedConfig) {
+        finalConfig = await upsertUserTvPreferences(user.id, resolved);
+      } else {
+        finalConfig = resolved;
+      }
+    }
 
     await sql`
       UPDATE device_pairings
@@ -136,15 +169,23 @@ export async function POST(req: Request) {
           approved_user_id = ${user.id},
           issued_device_id = ${deviceId},
           issued_device_token = ${rawDeviceToken},
-          initial_config_json = ${cleanConfig ? JSON.stringify(cleanConfig) : null}::jsonb
+          initial_config_json = ${finalConfig ? JSON.stringify(finalConfig) : null}::jsonb,
+          trial_granted = ${trialDecision.trialGranted},
+          trial_denial_reason = ${trialDecision.trialDenialReason}
       WHERE id = ${pair.id}
     `;
+
+    const postEntitlement = await getUserEntitlement(user.id);
 
     return NextResponse.json({
       ok: true,
       deviceId,
       deviceName,
-      trialGranted,
+      trialGranted: trialDecision.trialGranted,
+      trialDenialReason: trialDecision.trialDenialReason,
+      entitlementStatus: postEntitlement?.computed.status ?? currentStatus,
+      daysRemaining: postEntitlement?.computed.daysRemaining ?? 0,
+      savedPreferences: finalConfig,
     });
   } catch (err) {
     console.error("[pair/approve]", err);
