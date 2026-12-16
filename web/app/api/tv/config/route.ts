@@ -1,41 +1,83 @@
 import { NextResponse } from "next/server";
-import { getSql } from "@/lib/db";
-import { sha256Hex } from "@/lib/crypto";
-import { getUserTvPreferences } from "@/lib/preferences";
+import { authenticateTvDevice } from "@/lib/tvAuth";
+import {
+  getUserTvPreferences,
+  hasAnyPreferenceField,
+  mergeTvPreferences,
+  resolveWeatherCoordinatesIfNeeded,
+  upsertUserTvPreferences,
+} from "@/lib/preferences";
+import {
+  getDeviceWallpaperMeta,
+  setDeviceBuiltInWallpaper,
+} from "@/lib/deviceWallpapers";
 
 export async function GET(req: Request) {
   try {
-    const authHeader = req.headers.get("authorization") ?? "";
-    const rawToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-    if (rawToken.length < 16) {
-      return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
-    }
+    const auth = await authenticateTvDevice(req);
+    if (!auth.ok) return auth.response;
 
-    const sql = getSql();
-    const tokenHash = sha256Hex(rawToken);
-    const devRows = await sql`
-      SELECT id, user_id, revoked_at
-      FROM devices
-      WHERE token_hash = ${tokenHash}
-      LIMIT 1
-    `;
-    if (devRows.length === 0) {
-      return NextResponse.json({ error: "Dispositivo desconhecido.", code: "DEVICE_NOT_FOUND" }, { status: 401 });
-    }
-    const dev = devRows[0];
-    if (dev.revoked_at) {
-      return NextResponse.json({ error: "TV desvinculada da conta.", code: "DEVICE_REVOKED" }, { status: 401 });
-    }
-
-    const userId = dev.user_id as string;
-    const saved = await getUserTvPreferences(userId);
+    const { userId, deviceId } = auth.device;
+    const [saved, deviceWallpaper] = await Promise.all([
+      getUserTvPreferences(userId),
+      getDeviceWallpaperMeta(deviceId),
+    ]);
 
     return NextResponse.json({
       config: saved?.config ?? null,
       updatedAt: saved?.updatedAt ?? null,
+      deviceWallpaper,
     });
   } catch (err) {
-    console.error("[tv/config]", err);
+    console.error("[tv/config GET]", err);
     return NextResponse.json({ error: "Erro ao carregar preferências da TV." }, { status: 500 });
+  }
+}
+
+export async function PUT(req: Request) {
+  try {
+    const auth = await authenticateTvDevice(req);
+    if (!auth.ok) return auth.response;
+
+    const { userId, deviceId } = auth.device;
+    const body = (await req.json()) as {
+      accountPreferences?: Record<string, unknown> | null;
+      deviceWallpaper?: { mode?: string; wallpaperId?: string } | null;
+    };
+
+    let saved = await getUserTvPreferences(userId);
+    if (body.accountPreferences && hasAnyPreferenceField(body.accountPreferences)) {
+      // Never sync per-device uiScalePercent from TV mutations to other devices
+      const patch = { ...body.accountPreferences };
+      delete patch.uiScalePercent;
+
+      const merged = mergeTvPreferences(saved?.config ?? null, patch);
+      const resolved = await resolveWeatherCoordinatesIfNeeded(merged);
+      const persisted = await upsertUserTvPreferences(userId, resolved);
+      saved = { config: persisted, updatedAt: new Date().toISOString() };
+    }
+
+    let deviceWallpaper = await getDeviceWallpaperMeta(deviceId);
+    if (body.deviceWallpaper && typeof body.deviceWallpaper === "object") {
+      const mode = String(body.deviceWallpaper.mode ?? "").toLowerCase();
+      if (mode === "inherit" || mode === "auto" || mode === "fixed") {
+        deviceWallpaper = await setDeviceBuiltInWallpaper(
+          userId,
+          deviceId,
+          mode,
+          body.deviceWallpaper.wallpaperId
+        );
+      }
+    }
+
+    return NextResponse.json({
+      ok: true,
+      config: saved?.config ?? null,
+      updatedAt: saved?.updatedAt ?? null,
+      deviceWallpaper,
+    });
+  } catch (err) {
+    console.error("[tv/config PUT]", err);
+    return NextResponse.json({ error: "Erro ao salvar preferências da TV." }, { status: 500 });
   }
 }

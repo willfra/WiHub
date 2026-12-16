@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.widget.TextViewCompat
 import com.wihub.tv.R
+import com.wihub.tv.catalog.EpisodeItem
 import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WatchProgressItem
@@ -44,13 +45,14 @@ class MediaActionsOverlay(
     private val opt1: TextView = container.findViewById(R.id.optMediaAction1)
     private val opt2: TextView = container.findViewById(R.id.optMediaAction2)
     private val opt3: TextView = container.findViewById(R.id.optMediaAction3)
+    private val opt4: TextView = container.findViewById(R.id.optMediaAction4)
 
     private var anchorView: View? = null
 
     init {
         hostRoot.addView(container)
         scrim.setOnClickListener { dismiss() }
-        listOf(opt1, opt2, opt3).forEach { FocusAnimator.attach(it, 1.03f) }
+        listOf(opt1, opt2, opt3, opt4).forEach { FocusAnimator.attach(it, 1.03f) }
     }
 
     val isVisible: Boolean
@@ -126,16 +128,104 @@ class MediaActionsOverlay(
             onLibraryChanged()
         }
 
+        val isWatched = WatchProgressDatabase.isTitleWatchedCached(item.type, item.id)
         opt3.visibility = View.VISIBLE
-        opt3.text = "Mais informações"
-        opt3.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
-        opt3.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_nav_movies, 0, 0, 0)
+        opt3.text = if (isWatched) {
+            "Desmarcar assistido"
+        } else if (item.type == "series") {
+            "Marcar série como assistida"
+        } else {
+            "Marcar como assistido"
+        }
+        opt3.setTextColor(
+            ContextCompat.getColor(activity, if (isWatched) R.color.brand_lime else R.color.brand_ivory)
+        )
+        opt3.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            if (isWatched) R.drawable.ic_check_circle_lime else R.drawable.ic_check_circle_outline,
+            0, 0, 0
+        )
         opt3.setOnClickListener {
+            val nowWatched = db.toggleTitleWatchedCached(item)
+            Toast.makeText(
+                activity,
+                if (nowWatched) "${item.name} marcado como assistido" else "${item.name} desmarcado de assistidos",
+                Toast.LENGTH_SHORT
+            ).show()
+            dismiss()
+            onLibraryChanged()
+        }
+
+        opt4.visibility = View.VISIBLE
+        opt4.text = "Mais informações"
+        opt4.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
+        opt4.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_nav_movies, 0, 0, 0)
+        opt4.setOnClickListener {
             dismiss(restoreFocus = false)
             MediaDetailActivity.launch(activity, item)
         }
 
-        positionAndShow(anchor, estimatedHeightDp = 186f)
+        positionAndShow(anchor, estimatedHeightDp = 232f)
+    }
+
+    fun showForEpisode(
+        series: MediaItemSummary,
+        episode: EpisodeItem,
+        allReleasedEpisodes: List<EpisodeItem>,
+        anchor: View,
+        onPlay: () -> Unit,
+        onChanged: () -> Unit
+    ) {
+        val db = watchDb ?: WatchProgressDatabase.getInstance(activity)
+        anchorView = anchor
+        titleView.text = "T${episode.season} E${episode.episode} · ${episode.title}"
+        resetOptionTints()
+
+        val isWatched = WatchProgressDatabase.isEpisodeWatchedCached(episode.id)
+        opt1.visibility = View.VISIBLE
+        opt1.text = if (isWatched) "Desmarcar episódio assistido" else "Marcar episódio como assistido"
+        opt1.setTextColor(
+            ContextCompat.getColor(activity, if (isWatched) R.color.brand_lime else R.color.brand_ivory)
+        )
+        opt1.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            if (isWatched) R.drawable.ic_check_circle_lime else R.drawable.ic_check_circle_outline,
+            0, 0, 0
+        )
+        opt1.setOnClickListener {
+            dismiss(restoreFocus = true)
+            WatchProgressDatabase.ioScope.launch {
+                val seriesNowComplete = if (isWatched) {
+                    db.unmarkEpisodeWatched(series.id, episode.id)
+                    false
+                } else {
+                    db.markEpisodeWatched(series, episode, allReleasedEpisodes)
+                }
+                withContext(Dispatchers.Main) {
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        val msg = when {
+                            isWatched -> "Episódio T${episode.season} E${episode.episode} desmarcado"
+                            seriesNowComplete -> "Todos os episódios concluídos! Série marcada como assistida"
+                            else -> "Episódio T${episode.season} E${episode.episode} marcado como assistido"
+                        }
+                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        onChanged()
+                    }
+                }
+            }
+        }
+
+        opt2.visibility = View.VISIBLE
+        opt2.text = "Assistir episódio"
+        opt2.setTextColor(ContextCompat.getColor(activity, R.color.brand_ivory))
+        opt2.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
+        opt2.setOnClickListener {
+            dismiss(restoreFocus = false)
+            onPlay()
+        }
+
+        opt3.visibility = View.GONE
+        opt4.visibility = View.GONE
+
+        positionAndShow(anchor, estimatedHeightDp = 144f)
     }
 
     fun showForContinueWatching(
@@ -186,6 +276,7 @@ class MediaActionsOverlay(
         }
 
         opt3.visibility = View.GONE
+        opt4.visibility = View.GONE
 
         positionAndShow(anchor, estimatedHeightDp = 140f)
     }
@@ -240,6 +331,7 @@ class MediaActionsOverlay(
         }
 
         val visibleCount = listOf(opt1, opt2, opt3).count { it.visibility == View.VISIBLE }
+        opt4.visibility = View.GONE
         positionAndShow(anchor, estimatedHeightDp = 56f + visibleCount * 46f)
     }
 
@@ -256,7 +348,7 @@ class MediaActionsOverlay(
         anchorView = anchor
         titleView.text = title
         val defaultIvory = ContextCompat.getColor(activity, R.color.brand_ivory)
-        val slots = listOf(opt1, opt2, opt3)
+        val slots = listOf(opt1, opt2, opt3, opt4)
         slots.forEachIndexed { index, slot ->
             val opt = options.getOrNull(index)
             if (opt == null) {
@@ -282,7 +374,7 @@ class MediaActionsOverlay(
     }
 
     private fun resetOptionTints() {
-        listOf(opt1, opt2, opt3).forEach { slot ->
+        listOf(opt1, opt2, opt3, opt4).forEach { slot ->
             TextViewCompat.setCompoundDrawableTintList(slot, null)
         }
     }
@@ -323,7 +415,7 @@ class MediaActionsOverlay(
         // Capture live blur BEFORE revealing container
         container.visibility = View.VISIBLE
         FocusAnimator.showPopoverElastic(popover, scrim, anchor)
-        listOf(opt1, opt2, opt3).firstOrNull { it.visibility == View.VISIBLE }?.requestFocus()
+        listOf(opt1, opt2, opt3, opt4).firstOrNull { it.visibility == View.VISIBLE }?.requestFocus()
     }
 
     fun dismiss(restoreFocus: Boolean = true): Boolean {

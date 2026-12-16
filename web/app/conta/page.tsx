@@ -1,7 +1,12 @@
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
-import { getSql } from "@/lib/db";
+import { ensureCloudSyncSchema, getSql } from "@/lib/db";
 import { getUserEntitlement, MAX_DEVICES_PER_USER } from "@/lib/entitlement";
+import { DEFAULT_TV_PREFERENCES, getUserTvPreferences } from "@/lib/preferences";
+import {
+  defaultDeviceWallpaperMeta,
+  getUserDevicesWallpaperMeta,
+} from "@/lib/deviceWallpapers";
 import { AccountClient } from "@/components/AccountClient";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -18,9 +23,11 @@ export default async function ContaPage() {
     redirect("/entrar?next=/conta");
   }
 
-  const ent = await getUserEntitlement(user.id);
   const sql = getSql();
-  const [devices, payments] = await Promise.all([
+  await ensureCloudSyncSchema(sql);
+
+  const [ent, devices, payments, savedPrefs, wallpaperMap] = await Promise.all([
+    getUserEntitlement(user.id),
     sql`
       SELECT id, device_name, app_version, last_seen_at
       FROM devices
@@ -34,6 +41,8 @@ export default async function ContaPage() {
       ORDER BY created_at DESC
       LIMIT 20
     `,
+    getUserTvPreferences(user.id),
+    getUserDevicesWallpaperMeta(user.id),
   ]);
 
   const status = ent?.computed.status ?? "STREAMING_PAUSED";
@@ -49,12 +58,17 @@ export default async function ContaPage() {
       autoRenewEnabled={ent?.autoRenewEnabled ?? false}
       autoRenewAmountCents={ent?.autoRenewAmountCents ?? null}
       maxDevices={MAX_DEVICES_PER_USER}
-      devices={devices.map((d) => ({
-        id: String(d.id),
-        device_name: String(d.device_name),
-        app_version: String(d.app_version ?? ""),
-        last_seen_at: String(d.last_seen_at),
-      }))}
+      initialPreferences={savedPrefs?.config ?? DEFAULT_TV_PREFERENCES}
+      devices={devices.map((d) => {
+        const id = String(d.id);
+        return {
+          id,
+          device_name: String(d.device_name),
+          app_version: String(d.app_version ?? ""),
+          last_seen_at: String(d.last_seen_at),
+          wallpaper: wallpaperMap.get(id) ?? defaultDeviceWallpaperMeta(id),
+        };
+      })}
       payments={payments.map((p) => ({
         id: String(p.id),
         method: String(p.method),

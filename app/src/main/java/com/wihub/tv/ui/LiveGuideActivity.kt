@@ -27,7 +27,6 @@ import com.wihub.tv.iptv.IptvRepository
 import com.wihub.tv.iptv.LiveChannelWithNow
 import com.wihub.tv.iptv.LiveChannelWithSchedule
 import com.wihub.tv.player.PlayerActivity
-import com.wihub.tv.setup.SetupServerActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -237,7 +236,7 @@ class LiveGuideActivity : WiHubBaseActivity() {
             applyViewMode()
         }
         btnRefresh.setOnClickListener { syncAndLoad(force = true) }
-        btnSetup.setOnClickListener { startActivity(Intent(this, SetupServerActivity::class.java)) }
+        btnSetup.setOnClickListener { SettingsActivity.launch(this, SettingsActivity.TAB_ACCOUNT_WEB) }
 
         categoryAdapter = CategoryAdapter { cat ->
             selectedCategory = cat

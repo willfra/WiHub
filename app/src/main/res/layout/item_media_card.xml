@@ -20,6 +20,25 @@
         android:layout_height="match_parent"
         android:background="@drawable/card_bottom_gradient" />
 
+    <!-- Tag superior exibida exclusivamente nos episodios ja assistidos dentro da pagina da serie -->
+    <TextView
+        android:id="@+id/mediaWatchedBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="8dp"
+        android:background="@drawable/poster_released_badge_bg"
+        android:fontFamily="sans-serif-black"
+        android:letterSpacing="0.03"
+        android:paddingStart="7dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="7dp"
+        android:paddingBottom="2dp"
+        android:text="ASSISTIDO"
+        android:textColor="@color/brand_petrol"
+        android:textSize="9.5sp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

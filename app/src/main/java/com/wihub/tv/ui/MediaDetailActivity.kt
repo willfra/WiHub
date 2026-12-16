@@ -42,7 +42,6 @@ import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WiHubConfigStore
 import com.wihub.tv.player.DeviceCodecCapabilities
 import com.wihub.tv.player.PlayerActivity
-import com.wihub.tv.setup.SetupServerActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,8 +71,11 @@ class MediaDetailActivity : WiHubBaseActivity() {
     private lateinit var detailSideLabelMovies: TextView
     private lateinit var detailSideLabelSeries: TextView
     private lateinit var watchDb: WatchProgressDatabase
+    private lateinit var mediaActions: MediaActionsOverlay
     private lateinit var btnDetailFavorite: ImageButton
     private lateinit var btnDetailWatchLater: ImageButton
+    private lateinit var btnDetailWatched: ImageButton
+    private var episodeAdapter: EpisodeAdapter? = null
 
     private lateinit var detailAcrylicBlurView: ImageView
     private lateinit var detailBackdrop: FeatheredHeroImageView
@@ -140,6 +142,13 @@ class MediaDetailActivity : WiHubBaseActivity() {
     override fun onResume() {
         super.onResume()
         if (!BillingManager.ensureStreamingAccess(this, finishIfBlocked = true)) return
+        if (::watchDb.isInitialized && ::btnDetailWatched.isInitialized) {
+            uiScope.launch {
+                withContext(Dispatchers.IO) { watchDb.refreshLibraryMemoryCache() }
+                refreshLibraryButtons()
+                episodeAdapter?.notifyDataSetChanged()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -153,6 +162,7 @@ class MediaDetailActivity : WiHubBaseActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (::mediaActions.isInitialized && mediaActions.handleKeyEvent(event)) return true
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (sourcesModal.visibility == View.VISIBLE) {
                 if (event.keyCode == KeyEvent.KEYCODE_BACK) {
@@ -194,7 +204,7 @@ class MediaDetailActivity : WiHubBaseActivity() {
                 if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
                     (focused == btnPlayDirect || focused == btnChangeSource ||
                         focused == btnWatchTrailer || focused == btnDetailFavorite ||
-                        focused == btnDetailWatchLater)
+                        focused == btnDetailWatchLater || focused == btnDetailWatched)
                 ) {
                     return true
                 }
@@ -254,6 +264,15 @@ class MediaDetailActivity : WiHubBaseActivity() {
             findViewById(R.id.detailSideLabelProfile)
         )
         watchDb = WatchProgressDatabase.getInstance(this)
+        mediaActions = MediaActionsOverlay(
+            activity = this,
+            hostRoot = findViewById(R.id.detailRoot),
+            watchDb = watchDb,
+            onLibraryChanged = {
+                refreshLibraryButtons()
+                episodeAdapter?.notifyDataSetChanged()
+            }
+        )
 
         val isSeries = item.type == "series"
         val lime = ContextCompat.getColor(this, R.color.brand_lime)
@@ -281,6 +300,7 @@ class MediaDetailActivity : WiHubBaseActivity() {
         btnWatchTrailer = findViewById(R.id.btnWatchTrailer)
         btnDetailFavorite = findViewById(R.id.btnDetailFavorite)
         btnDetailWatchLater = findViewById(R.id.btnDetailWatchLater)
+        btnDetailWatched = findViewById(R.id.btnDetailWatched)
 
         sourcesModalScrim = findViewById(R.id.sourcesModalScrim)
         sourcesModal = findViewById(R.id.sourcesModal)
@@ -302,7 +322,7 @@ class MediaDetailActivity : WiHubBaseActivity() {
                 Toast.makeText(this, "Trailer não disponível para este título.", Toast.LENGTH_SHORT).show()
             }
         }
-        listOf(btnChangeSource, btnDetailFavorite, btnDetailWatchLater).forEach {
+        listOf(btnChangeSource, btnDetailFavorite, btnDetailWatchLater, btnDetailWatched).forEach {
             FocusAnimator.attach(it, 1.09f)
         }
         refreshLibraryButtons()
@@ -317,6 +337,9 @@ class MediaDetailActivity : WiHubBaseActivity() {
         }
         btnDetailWatchLater.setOnClickListener {
             toggleWatchLaterWithFeedback()
+        }
+        btnDetailWatched.setOnClickListener {
+            toggleTitleWatchedWithFeedback()
         }
 
         streamsRecycler.layoutManager = LinearLayoutManager(this)
@@ -423,11 +446,49 @@ class MediaDetailActivity : WiHubBaseActivity() {
         updateSelectedSourceLine()
     }
 
+    private fun toggleTitleWatchedWithFeedback() {
+        val wasWatched = WatchProgressDatabase.isTitleWatchedCached(item.type, item.id)
+        val releasedEpisodes = allEpisodes.filter { !it.isUpcoming() }
+        uiScope.launch {
+            withContext(Dispatchers.IO) {
+                if (item.type == "series") {
+                    if (wasWatched) {
+                        watchDb.unmarkSeriesWatched(item.id, allEpisodes)
+                    } else {
+                        watchDb.markSeriesWatched(item, releasedEpisodes)
+                    }
+                } else {
+                    if (wasWatched) {
+                        watchDb.unmarkTitleWatched(item.type, item.id)
+                    } else {
+                        watchDb.markTitleWatched(item)
+                    }
+                }
+            }
+            refreshLibraryButtons()
+            episodeAdapter?.notifyDataSetChanged()
+            Toast.makeText(
+                this@MediaDetailActivity,
+                when {
+                    !wasWatched && item.type == "series" -> "Série e episódios lançados marcados como assistidos"
+                    !wasWatched -> "Filme marcado como assistido"
+                    item.type == "series" -> "Série desmarcada de assistidos"
+                    else -> "Filme desmarcado de assistidos"
+                },
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     private fun refreshLibraryButtons() {
         val fav = WatchProgressDatabase.isFavoriteCached(item.id)
         val later = WatchProgressDatabase.isWatchLaterCached(item.id)
+        val watched = WatchProgressDatabase.isTitleWatchedCached(item.type, item.id)
         btnDetailFavorite.setImageResource(
             if (fav) R.drawable.ic_nav_favorite_filled else R.drawable.ic_nav_favorite
+        )
+        btnDetailWatched.setImageResource(
+            if (watched) R.drawable.ic_check_circle_lime else R.drawable.ic_check_circle_outline
         )
         btnDetailWatchLater.setImageResource(
             if (later) R.drawable.ic_nav_watch_later_filled else R.drawable.ic_nav_watch_later
@@ -713,7 +774,7 @@ class MediaDetailActivity : WiHubBaseActivity() {
         selectedEpisode = initialSeasonEps.firstOrNull { !it.isUpcoming() } ?: initialSeasonEps.firstOrNull()
 
         lateinit var seasonAdapter: SeasonAdapter
-        val epAdapter = EpisodeAdapter { ep ->
+        val openEpisode: (EpisodeItem) -> Unit = { ep ->
             selectedEpisode = ep
             updatePrimaryActionsUi()
             val hasDirectForEp = resolvedStreamsMediaId == ep.id && resolvedStreams.any { it.isDirectHttp }
@@ -735,6 +796,26 @@ class MediaDetailActivity : WiHubBaseActivity() {
                 playTargetImmediately(ep)
             }
         }
+        val epAdapter = EpisodeAdapter(
+            onClick = openEpisode,
+            onLongClick = { ep, anchor ->
+                if (!ep.isUpcoming()) {
+                    val released = allEpisodes.filter { !it.isUpcoming() }
+                    mediaActions.showForEpisode(
+                        series = item,
+                        episode = ep,
+                        allReleasedEpisodes = released,
+                        anchor = anchor,
+                        onPlay = { openEpisode(ep) },
+                        onChanged = {
+                            refreshLibraryButtons()
+                            episodeAdapter?.notifyDataSetChanged()
+                        }
+                    )
+                }
+            }
+        )
+        episodeAdapter = epAdapter
         episodesRecycler.adapter = epAdapter
 
         seasonAdapter = SeasonAdapter(seasons, currentSeason) { s ->
@@ -773,7 +854,7 @@ class MediaDetailActivity : WiHubBaseActivity() {
             theatricalStatus = ReleaseDateUtils.detectTheatricalStatus(item, emptyList())
             btnChangeSource.visibility = View.GONE
             renderSummary(item)
-            selectedSourceLabel.text = "Nenhuma fonte HTTP configurada · ajuste pelo QR Code"
+            selectedSourceLabel.text = "Nenhuma fonte HTTP configurada · ajuste em wihub.app/conta"
             return
         }
         selectedSourceLabel.text = if (isCurrentTargetUpcoming()) {
@@ -960,7 +1041,8 @@ class MediaDetailActivity : WiHubBaseActivity() {
     }
 
     private class EpisodeAdapter(
-        private val onClick: (EpisodeItem) -> Unit
+        private val onClick: (EpisodeItem) -> Unit,
+        private val onLongClick: ((EpisodeItem, View) -> Unit)? = null
     ) : RecyclerView.Adapter<EpisodeAdapter.Holder>() {
 
         private var items: List<EpisodeItem> = emptyList()
@@ -991,7 +1073,13 @@ class MediaDetailActivity : WiHubBaseActivity() {
             RoundedOutline.apply(v, 14f)
             FocusAnimator.attach(v, 1.05f)
             val holder = Holder(v)
-            v.setOnClickListener { holder.boundEp?.let(onClick) }
+            FocusAnimator.attachLongPressOk(
+                view = v,
+                onClick = { holder.boundEp?.let(onClick) },
+                onLongClick = onLongClick?.let { cb ->
+                    { view -> holder.boundEp?.let { ep -> cb(ep, view) } }
+                }
+            )
             return holder
         }
 
@@ -999,7 +1087,10 @@ class MediaDetailActivity : WiHubBaseActivity() {
             val ep = items[position]
             holder.boundEp = ep
             holder.title.text = "E${ep.episode} · ${ep.title}"
-            if (ep.isUpcoming()) {
+            val upcoming = ep.isUpcoming()
+            val watched = !upcoming && WatchProgressDatabase.isEpisodeWatchedCached(ep.id)
+            holder.watchedBadge.visibility = if (watched) View.VISIBLE else View.GONE
+            if (upcoming) {
                 val dateLabel = ReleaseDateUtils.formatCompactDate(ep.releasedAt)
                 holder.meta.text = "T${ep.season} · Estreia $dateLabel"
                 holder.rating.text = "EM BREVE"
@@ -1008,7 +1099,7 @@ class MediaDetailActivity : WiHubBaseActivity() {
             } else {
                 holder.meta.text = "Temporada ${ep.season}"
                 holder.rating.visibility = View.GONE
-                holder.backdrop.alpha = 1.0f
+                holder.backdrop.alpha = if (watched) 0.78f else 1.0f
             }
             val thumb = ImageUrlOptimizer.optimizeBackdropUrl(ep.thumbnailUrl)
             if (thumb.isNotBlank()) {
@@ -1031,6 +1122,7 @@ class MediaDetailActivity : WiHubBaseActivity() {
             val title: TextView = v.findViewById(R.id.mediaTitle)
             val meta: TextView = v.findViewById(R.id.mediaMeta)
             val rating: TextView = v.findViewById(R.id.mediaRating)
+            val watchedBadge: TextView = v.findViewById(R.id.mediaWatchedBadge)
         }
     }
 

@@ -56,6 +56,7 @@ import com.wihub.tv.catalog.ReleaseDateUtils
 import com.wihub.tv.catalog.ResolvedStream
 import com.wihub.tv.catalog.AddonCatalogClient
 import com.wihub.tv.data.AppRepository
+import com.wihub.tv.data.CloudSyncManager
 import com.wihub.tv.data.InstalledApp
 import com.wihub.tv.data.SmartDeviceKind
 import com.wihub.tv.data.SmartDeviceMonitor
@@ -71,8 +72,7 @@ import com.wihub.tv.data.WiHubConfig
 import com.wihub.tv.data.WiHubConfigStore
 import com.wihub.tv.iptv.IptvRepository
 import com.wihub.tv.player.PlayerActivity
-import com.wihub.tv.setup.SetupServerActivity
-import com.wihub.tv.setup.SetupServerManager
+import com.wihub.tv.ui.SettingsActivity
 import com.wihub.tv.ui.AlignedTvLinearLayoutManager
 import com.wihub.tv.ui.AllAppsActivity
 import com.wihub.tv.ui.AppsAdapter
@@ -450,19 +450,10 @@ class MainActivity : WiHubBaseActivity() {
         smartPollHandler.removeCallbacks(smartPollRunnable)
         val nextPollMs = if (currentConfig.knownConsoles.isEmpty()) 45_000L else 25_000L
         smartPollHandler.postDelayed(smartPollRunnable, nextPollMs)
-        SetupServerManager.setConfigSavedListener {
-            toast("Configurações atualizadas pelo celular!")
-            if (UiScalePreferences.getPercent(this) != currentConfig.uiScalePercent) {
-                recreate()
-            } else {
-                appsDirty = true
-                lastWatchDataVersion = -1L
-                refreshAll()
-            }
-        }
         refreshAll()
         BillingManager.refreshLocalEvaluation(this)
         BillingManager.syncInBackground(this, force = false)
+        CloudSyncManager.syncAllInBackground(this, force = false)
         launchOnboardingIfNeeded()
         // Refresh silently if cache became stale after inactivity (>20 min)
         CatalogCacheManager.triggerBackgroundRefresh(this, force = false)
@@ -473,6 +464,17 @@ class MainActivity : WiHubBaseActivity() {
         uiScope.launch {
             BillingManager.snapshot.collectLatest { snap ->
                 applyBillingSnapshot(snap)
+            }
+        }
+        uiScope.launch {
+            var lastSeenVer = CloudSyncManager.configVersion.value
+            CloudSyncManager.configVersion.collectLatest { ver ->
+                if (ver != lastSeenVer && isResumedState) {
+                    lastSeenVer = ver
+                    loadedWallpaperKey = null
+                    lastWatchDataVersion = -1L
+                    refreshAll()
+                }
             }
         }
     }
@@ -501,7 +503,6 @@ class MainActivity : WiHubBaseActivity() {
         isResumedState = false
         inlineTrailers.releaseAll()
         smartPollHandler.removeCallbacks(smartPollRunnable)
-        SetupServerManager.setConfigSavedListener(null)
         smartDeviceMonitor.stop()
         updateScrollHintAnimationState(restartPulse = false)
         super.onPause()
@@ -1580,6 +1581,7 @@ class MainActivity : WiHubBaseActivity() {
         popoverScrim.setOnClickListener { closeOpenPopover() }
 
         optSettingsAccount = findViewById(R.id.optSettingsAccount)
+        val optFullSettings: TextView = findViewById(R.id.optSettingsFull)
         val optQr: TextView = findViewById(R.id.optSettingsQr)
         val optWall: TextView = findViewById(R.id.optSettingsWallpaper)
         val optRefresh: TextView = findViewById(R.id.optSettingsRefreshIptv)
@@ -1589,12 +1591,16 @@ class MainActivity : WiHubBaseActivity() {
         val btnScalePlus: TextView = findViewById(R.id.btnUiScalePlus)
         val txtScaleValue: TextView = findViewById(R.id.txtUiScaleValue)
         val txtVersion: TextView = findViewById(R.id.txtSettingsAppVersion)
-        listOf(optSettingsAccount, optQr, optWall, optRefresh, optSettingsAutoLocation, optAndroid, btnScaleMinus, btnScalePlus).forEach {
+        listOf(optSettingsAccount, optFullSettings, optQr, optWall, optRefresh, optSettingsAutoLocation, optAndroid, btnScaleMinus, btnScalePlus).forEach {
             FocusAnimator.attach(it, 1.04f)
         }
         optSettingsAccount.setOnClickListener {
             closeOpenPopover()
             BillingManager.openAccountOrSupport(this)
+        }
+        optFullSettings.setOnClickListener {
+            closeOpenPopover()
+            SettingsActivity.launch(this, SettingsActivity.TAB_APPEARANCE)
         }
 
         val verName = runCatching {
@@ -1615,6 +1621,13 @@ class MainActivity : WiHubBaseActivity() {
                 updateAutoLocationLabel()
                 uiScope.launch {
                     withContext(Dispatchers.IO) { configStore.save(updated) }
+                    CloudSyncManager.pushAccountConfigChangeAsync(
+                        context = this@MainActivity,
+                        weatherAuto = false,
+                        weatherCity = updated.cityName,
+                        weatherLat = updated.latitude,
+                        weatherLon = updated.longitude
+                    )
                     toast("Localização automática desativada")
                 }
             } else {
@@ -1949,6 +1962,13 @@ class MainActivity : WiHubBaseActivity() {
             }
             currentConfig = updated
             loadWallpaperIfNeeded(updated)
+            if (next != "custom") {
+                CloudSyncManager.pushAccountConfigChangeAsync(
+                    context = this@MainActivity,
+                    deviceWallpaperMode = if (next == "auto") "auto" else "fixed",
+                    deviceWallpaperId = next
+                )
+            }
             toast("Papel de parede: ${WallpaperCatalog.labelFor(next)}")
         }
     }
@@ -2670,6 +2690,10 @@ class MainActivity : WiHubBaseActivity() {
             currentConfig = updated
             autoLocationSyncedThisSession = true
             withContext(Dispatchers.IO) { configStore.save(updated) }
+            CloudSyncManager.pushAccountConfigChangeAsync(
+                context = this@MainActivity,
+                weatherAuto = true
+            )
             updateAutoLocationLabel()
             loadWeather(updated, forceRefresh = true)
             if (detected != null) {
@@ -3300,7 +3324,7 @@ class MainActivity : WiHubBaseActivity() {
     }
 
     private fun openSetupQr() {
-        startActivity(Intent(this, SetupServerActivity::class.java))
+        SettingsActivity.launch(this, SettingsActivity.TAB_ACCOUNT_WEB)
     }
 
     private fun toast(msg: String) {

@@ -106,12 +106,12 @@
             <LinearLayout
                 android:id="@+id/catalogHeroInfo"
                 android:layout_width="560dp"
-                android:layout_height="204dp"
+                android:layout_height="188dp"
                 android:gravity="bottom|start"
                 android:orientation="vertical"
                 android:paddingStart="16dp"
                 android:paddingEnd="20dp"
-                android:paddingBottom="16dp">
+                android:paddingBottom="10dp">
 
                 <ImageView
                     android:id="@+id/catalogHeroLogo"
@@ -173,8 +173,8 @@
                     android:clipChildren="false"
                     android:clipToPadding="false"
                     android:overScrollMode="never"
-                    android:paddingTop="0dp"
-                    android:paddingBottom="28dp" />
+                    android:paddingTop="4dp"
+                    android:paddingBottom="168dp" />
 
                 <TextView
                     android:id="@+id/catalogEmptyText"

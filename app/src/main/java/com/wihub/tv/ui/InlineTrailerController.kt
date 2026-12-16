@@ -317,6 +317,14 @@ class InlineTrailerController(
         item: MediaItemSummary
     ) {
         stopHeroTrailer(immediate = false)
+        // Watched shelf-spine cards animate open to full cover after 2s via WatchedSpineController;
+        // do not compete with a second trailer width expansion while in spine mode.
+        if (WatchedSpineController.isWatchedSpineCard(cardView)) {
+            cardDwellJob?.cancel()
+            pendingCard = null
+            collapseActiveCard(animate = true)
+            return
+        }
 
         if (expandedCard?.cardView === cardView && expandedCard?.item?.id == item.id) {
             return
@@ -1038,7 +1046,13 @@ class InlineTrailerController(
 
         fun resetCardViewToPortrait(cardView: View) {
             (cardView as? ExpandablePosterCardLayout)?.clearAnimatedHorizontalClip()
-            val targetW = (PORTRAIT_WIDTH_DP * cardView.resources.displayMetrics.density).roundToInt()
+            val isSpine = WatchedSpineController.isWatchedSpineCard(cardView)
+            val targetDp = if (isSpine && !WatchedSpineController.isSpineExpanded(cardView)) {
+                WatchedSpineController.SPINE_WIDTH_DP
+            } else {
+                PORTRAIT_WIDTH_DP
+            }
+            val targetW = (targetDp * cardView.resources.displayMetrics.density).roundToInt()
             cardView.layoutParams?.let { lp ->
                 if (lp.width != targetW) {
                     lp.width = targetW

@@ -297,6 +297,8 @@ class PosterCatalogAdapter(
         )
         FocusAnimator.attach(v, scale = 1.06f) { view, hasFocus ->
             val item = holder.boundItem ?: return@attach
+            val parentRv = view.parent as? RecyclerView
+            WatchedSpineController.onCardFocusChanged(view, parentRv, hasFocus)
             if (hasFocus) onFocused?.invoke(item)
             onCardFocusChanged?.invoke(item, view, hasFocus)
         }
@@ -327,6 +329,7 @@ class PosterCatalogAdapter(
         }
         if (PAYLOAD_BADGES in flags) {
             bindBadges(holder, item, position)
+            bindWatchedSpineState(holder, item)
         }
         if (PAYLOAD_IMAGE in flags) {
             bindPosterImage(holder, item)
@@ -336,12 +339,78 @@ class PosterCatalogAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
         holder.boundItem = item
+        bindWatchedSpineState(holder, item)
         if (!holder.itemView.hasFocus()) {
             InlineTrailerController.resetCardViewToPortrait(holder.itemView)
         }
         holder.title.text = item.name
         bindBadges(holder, item, position)
         bindPosterImage(holder, item)
+    }
+
+    private fun bindWatchedSpineState(holder: Holder, item: MediaItemSummary) {
+        val isWatched = WatchProgressDatabase.isTitleWatchedCached(item.type, item.id)
+        val keepExpanded = isWatched && holder.itemView.hasFocus() && WatchedSpineController.isSpineExpanded(holder.itemView)
+        WatchedSpineController.applyImmediateState(
+            cardView = holder.itemView,
+            isWatchedSpine = isWatched,
+            expanded = keepExpanded
+        )
+
+        if (!isWatched) {
+            if (holder.loadedSpineLogoUrl != null) {
+                holder.spineLogo.dispose()
+                holder.spineLogo.setImageDrawable(null)
+                holder.loadedSpineLogoUrl = null
+            }
+            return
+        }
+
+        holder.spineFallbackTitle.text = item.name
+        val logoUrl = item.logoUrl.ifBlank {
+            if (item.id.startsWith("tt", ignoreCase = true)) {
+                "https://images.metahub.space/logo/medium/${item.id}/img"
+            } else {
+                ""
+            }
+        }
+        if (logoUrl.isBlank()) {
+            holder.spineLogo.dispose()
+            holder.spineLogo.setImageDrawable(null)
+            holder.spineLogo.visibility = View.GONE
+            holder.spineFallbackTitle.visibility = View.VISIBLE
+            holder.loadedSpineLogoUrl = null
+            return
+        }
+        if (holder.loadedSpineLogoUrl == logoUrl && holder.spineLogo.drawable != null) {
+            holder.spineLogo.visibility = View.VISIBLE
+            holder.spineFallbackTitle.visibility = View.GONE
+            return
+        }
+        holder.spineLogo.visibility = View.GONE
+        holder.spineFallbackTitle.visibility = View.VISIBLE
+        val itemKey = itemKey(item)
+        holder.spineLogo.load(logoUrl) {
+            crossfade(false)
+            bitmapConfig(Bitmap.Config.ARGB_8888)
+            size(260, 72)
+            listener(
+                onSuccess = { _, _ ->
+                    if (holder.boundItem?.let { itemKey(it) } == itemKey) {
+                        holder.loadedSpineLogoUrl = logoUrl
+                        holder.spineLogo.visibility = View.VISIBLE
+                        holder.spineFallbackTitle.visibility = View.GONE
+                    }
+                },
+                onError = { _, _ ->
+                    if (holder.boundItem?.let { itemKey(it) } == itemKey) {
+                        holder.loadedSpineLogoUrl = null
+                        holder.spineLogo.visibility = View.GONE
+                        holder.spineFallbackTitle.visibility = View.VISIBLE
+                    }
+                }
+            )
+        }
     }
 
     private fun bindPosterImage(holder: Holder, item: MediaItemSummary) {
@@ -470,12 +539,17 @@ class PosterCatalogAdapter(
     }
 
     override fun onViewRecycled(holder: Holder) {
+        WatchedSpineController.cancelPendingAndAnim(holder.itemView)
+        WatchedSpineController.applyImmediateState(holder.itemView, isWatchedSpine = false, expanded = false)
         holder.boundItem = null
         holder.boundItemKey = null
         holder.loadedImageUrl = null
+        holder.loadedSpineLogoUrl = null
         holder.loadedMemoryCacheKey = null
         holder.poster.dispose()
         holder.poster.setImageDrawable(null)
+        holder.spineLogo.dispose()
+        holder.spineLogo.setImageDrawable(null)
         InlineTrailerController.resetCardViewToPortrait(holder.itemView)
         super.onViewRecycled(holder)
     }
@@ -486,6 +560,7 @@ class PosterCatalogAdapter(
         var boundItem: MediaItemSummary? = null
         var boundItemKey: String? = null
         var loadedImageUrl: String? = null
+        var loadedSpineLogoUrl: String? = null
         var loadedMemoryCacheKey: MemoryCache.Key? = null
         val poster: ImageView = v.findViewById(R.id.posterImage)
         val title: TextView = v.findViewById(R.id.posterTitle)
@@ -494,6 +569,8 @@ class PosterCatalogAdapter(
         val laterBadge: ImageView = v.findViewById(R.id.posterLaterBadge)
         val imdbBadge: TextView = v.findViewById(R.id.posterImdbBadge)
         val releaseBadge: TextView = v.findViewById(R.id.posterReleaseBadge)
+        val spineLogo: ImageView = v.findViewById(R.id.posterSpineLogo)
+        val spineFallbackTitle: TextView = v.findViewById(R.id.posterSpineFallbackTitle)
     }
 
     companion object {

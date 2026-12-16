@@ -16,7 +16,7 @@
         android:alpha="0"
         android:visibility="gone" />
 
-    <!-- Poster vertical 2:3 reto (0dp arredondamento) sobre o host oculto ate o 1o frame pronto -->
+    <!-- Poster vertical 2:3 reto (0dp arredondamento); na lombada (48dp) fica naturalmente recortado -->
     <ImageView
         android:id="@+id/posterImage"
         android:layout_width="match_parent"
@@ -108,6 +108,7 @@
 
     <!-- Gradiente sutil apenas na base para fallback de titulo -->
     <View
+        android:id="@+id/posterBottomGradient"
         android:layout_width="match_parent"
         android:layout_height="68dp"
         android:layout_gravity="bottom"
@@ -129,4 +130,69 @@
         android:shadowRadius="3"
         android:textColor="@color/brand_ivory"
         android:textSize="11.5sp" />
+
+    <!-- CAMADA DE LOMBADA (CARD "DE LADO" NA PRATELEIRA PARA FILMES E SERIES ASSISTIDOS) -->
+    <FrameLayout
+        android:id="@+id/posterSpineOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#8C071316"
+        android:visibility="gone">
+
+        <!-- Vinco claro na aresta esquerda + sombra sutil na direita (efeito fisico de estojo na estante) -->
+        <View
+            android:layout_width="1.5dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="start"
+            android:background="#33F7F5EA" />
+
+        <View
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            android:background="#66000000" />
+
+        <!-- Logo do filme/serie rotacionado na vertical da lombada -->
+        <ImageView
+            android:id="@+id/posterSpineLogo"
+            android:layout_width="154dp"
+            android:layout_height="34dp"
+            android:layout_gravity="center"
+            android:layout_marginBottom="8dp"
+            android:importantForAccessibility="no"
+            android:rotation="-90"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+
+        <!-- Fallback tipografico vertical caso o titulo nao tenha logo PNG -->
+        <TextView
+            android:id="@+id/posterSpineFallbackTitle"
+            android:layout_width="162dp"
+            android:layout_height="34dp"
+            android:layout_gravity="center"
+            android:layout_marginBottom="8dp"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-condensed"
+            android:gravity="center"
+            android:letterSpacing="0.04"
+            android:maxLines="1"
+            android:rotation="-90"
+            android:shadowColor="#DD000000"
+            android:shadowDy="1"
+            android:shadowRadius="3"
+            android:textAllCaps="true"
+            android:textColor="@color/brand_ivory"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <!-- Indicador discreto de assistido na base da lombada -->
+        <ImageView
+            android:id="@+id/posterSpineCheckIcon"
+            android:layout_width="13dp"
+            android:layout_height="13dp"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="8dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_check_circle_lime" />
+    </FrameLayout>
 </com.wihub.tv.ui.ExpandablePosterCardLayout>

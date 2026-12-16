@@ -1,0 +1,507 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settingsRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_deep">
+
+    <ImageView
+        android:id="@+id/settingsAcrylicBlurView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/acrylic_scrim" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:orientation="vertical"
+        android:paddingStart="40dp"
+        android:paddingTop="26dp"
+        android:paddingEnd="40dp"
+        android:paddingBottom="26dp">
+
+        <!-- Cabeçalho -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="20dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginEnd="14dp"
+                android:adjustViewBounds="true"
+                android:contentDescription="@string/app_name"
+                android:src="@drawable/logo_wihub_mark_inline" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="sans-serif-black"
+                android:text="Configurações"
+                android:textColor="@color/brand_ivory"
+                android:textSize="26sp" />
+
+            <TextView
+                android:id="@+id/settingsHeaderSubtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Corpo 2 colunas -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="horizontal">
+
+            <!-- Coluna esquerda: Categorias -->
+            <LinearLayout
+                android:id="@+id/settingsCategoryColumn"
+                android:layout_width="236dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="28dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:orientation="vertical"
+                android:paddingTop="4dp">
+
+                <TextView
+                    android:id="@+id/tabSettingsAppearance"
+                    style="@style/WiHubModalOption"
+                    android:layout_marginBottom="6dp"
+                    android:drawableStart="@drawable/ic_nav_home"
+                    android:text="Aparência" />
+
+                <TextView
+                    android:id="@+id/tabSettingsWeather"
+                    style="@style/WiHubModalOption"
+                    android:layout_marginBottom="6dp"
+                    android:drawableStart="@drawable/ic_weather_cloud"
+                    android:text="Clima" />
+
+                <TextView
+                    android:id="@+id/tabSettingsSync"
+                    style="@style/WiHubModalOption"
+                    android:layout_marginBottom="6dp"
+                    android:drawableStart="@drawable/ic_nav_tv"
+                    android:text="Sincronização &amp; TV" />
+
+                <TextView
+                    android:id="@+id/tabSettingsAccount"
+                    style="@style/WiHubModalOption"
+                    android:layout_marginBottom="6dp"
+                    android:drawableStart="@drawable/ic_qr"
+                    android:text="Conta &amp; Celular" />
+
+                <TextView
+                    android:id="@+id/tabSettingsSystem"
+                    style="@style/WiHubModalOption"
+                    android:drawableStart="@drawable/ic_nav_settings"
+                    android:text="Sistema" />
+            </LinearLayout>
+
+            <!-- Divisor sutil -->
+            <View
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="28dp"
+                android:background="#20F7F5EA" />
+
+            <!-- Coluna direita: Conteúdo da categoria selecionada -->
+            <ScrollView
+                android:id="@+id/settingsDetailScroll"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:fillViewport="true"
+                android:overScrollMode="never">
+
+                <FrameLayout
+                    android:id="@+id/settingsDetailHost"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:padding="4dp">
+
+                    <!-- PAINEL 1: APARÊNCIA (DESTE DISPOSITIVO) -->
+                    <LinearLayout
+                        android:id="@+id/panelAppearance"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:orientation="vertical"
+                        android:visibility="visible">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-black"
+                            android:text="Papel de parede desta TV"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="19sp" />
+
+                        <TextView
+                            android:id="@+id/settingsWallHint"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="14dp"
+                            android:text="Cada TV pode ter seu próprio fundo. Para enviar uma foto personalizada para este aparelho, acesse wihub.app/conta."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp" />
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/settingsWallpapersRecycler"
+                            android:layout_width="match_parent"
+                            android:layout_height="140dp"
+                            android:layout_marginBottom="22dp"
+                            android:clipChildren="false"
+                            android:clipToPadding="false"
+                            android:overScrollMode="never"
+                            android:paddingTop="8dp"
+                            android:paddingBottom="8dp" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-black"
+                            android:text="Tamanho da interface"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="19sp" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="14dp"
+                            android:text="Ajuste salvo apenas neste dispositivo (não altera outras TVs nem celulares)."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp" />
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:clipChildren="false"
+                            android:clipToPadding="false"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/btnSettingsScaleMinus"
+                                android:layout_width="48dp"
+                                android:layout_height="44dp"
+                                android:background="@drawable/modal_option_item_bg"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="−"
+                                android:textColor="@color/brand_ivory"
+                                android:textSize="22sp" />
+
+                            <TextView
+                                android:id="@+id/txtSettingsScaleValue"
+                                android:layout_width="88dp"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="sans-serif-black"
+                                android:gravity="center"
+                                android:text="100%"
+                                android:textColor="@color/brand_lime"
+                                android:textSize="20sp" />
+
+                            <TextView
+                                android:id="@+id/btnSettingsScalePlus"
+                                android:layout_width="48dp"
+                                android:layout_height="44dp"
+                                android:background="@drawable/modal_option_item_bg"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="+"
+                                android:textColor="@color/brand_ivory"
+                                android:textSize="22sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- PAINEL 2: CLIMA & LOCALIZAÇÃO (CONTA) -->
+                    <LinearLayout
+                        android:id="@+id/panelWeather"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-black"
+                            android:text="Clima e localização"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="19sp" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="16dp"
+                            android:text="Salvo automaticamente na sua conta WiHub para todos os seus dispositivos."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/btnSettingsToggleWeather"
+                            style="@style/WiHubModalOption"
+                            android:layout_width="420dp"
+                            android:layout_marginBottom="10dp"
+                            android:drawableStart="@drawable/ic_weather_sun"
+                            android:text="Mostrar clima na tela inicial: Ativado" />
+
+                        <TextView
+                            android:id="@+id/btnSettingsToggleAutoLoc"
+                            style="@style/WiHubModalOption"
+                            android:layout_width="420dp"
+                            android:layout_marginBottom="16dp"
+                            android:drawableStart="@drawable/ic_weather_cloud"
+                            android:text="Localização automática: Ativada" />
+
+                        <TextView
+                            android:id="@+id/txtSettingsCitySummary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="Para escolher manualmente outra cidade, acesse wihub.app/conta pelo celular ou computador."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12.5sp" />
+                    </LinearLayout>
+
+                    <!-- PAINEL 3: SINCRONIZAÇÃO & TV AO VIVO -->
+                    <LinearLayout
+                        android:id="@+id/panelSync"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-black"
+                            android:text="Sincronização em nuvem e TV ao vivo"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="19sp" />
+
+                        <TextView
+                            android:id="@+id/txtSettingsSyncStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="16dp"
+                            android:text="Aguardando sincronização..."
+                            android:textColor="@color/brand_lime"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/btnSettingsSyncNow"
+                            style="@style/WiHubModalOption"
+                            android:layout_width="420dp"
+                            android:layout_marginBottom="10dp"
+                            android:drawableStart="@drawable/ic_live_refresh"
+                            android:text="Sincronizar conta agora" />
+
+                        <TextView
+                            android:id="@+id/btnSettingsRefreshIptvNow"
+                            style="@style/WiHubModalOption"
+                            android:layout_width="420dp"
+                            android:layout_marginBottom="18dp"
+                            android:drawableStart="@drawable/ic_nav_tv"
+                            android:text="Atualizar canais e guia EPG" />
+
+                        <TextView
+                            android:id="@+id/txtSettingsSourcesSummary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:lineSpacingExtra="3dp"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <!-- PAINEL 4: CONTA & CONFIGURAR PELO CELULAR (QR ORIENTATIVO) -->
+                    <LinearLayout
+                        android:id="@+id/panelAccount"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-black"
+                            android:text="Conta WiHub e configuração pelo celular"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="19sp" />
+
+                        <TextView
+                            android:id="@+id/txtSettingsAccountInfo"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="18dp"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13.5sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="18dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <FrameLayout
+                                android:id="@+id/settingsQrCard"
+                                android:layout_width="164dp"
+                                android:layout_height="164dp"
+                                android:layout_marginEnd="22dp"
+                                android:background="#FFFFFFFF"
+                                android:padding="8dp">
+
+                                <ImageView
+                                    android:id="@+id/settingsQrImage"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:contentDescription="QR Code para wihub.app/conta" />
+                            </FrameLayout>
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="sans-serif-bold"
+                                    android:text="Configure tudo pela sua conta"
+                                    android:textColor="@color/brand_ivory"
+                                    android:textSize="16sp" />
+
+                                <TextView
+                                    android:id="@+id/txtSettingsAccountUrl"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="4dp"
+                                    android:fontFamily="sans-serif-black"
+                                    android:text="wihub.app/conta"
+                                    android:textColor="@color/brand_lime"
+                                    android:textSize="15sp" />
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
+                                    android:lineSpacingExtra="2dp"
+                                    android:text="Escaneie com o celular para entrar na sua conta e editar listas IPTV, fontes de streaming, cidade do clima e enviar fotos personalizadas para cada TV. Assim que salvar, esta TV sincroniza automaticamente."
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="12.5sp" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:clipChildren="false"
+                            android:clipToPadding="false"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/btnSettingsManageSupport"
+                                style="@style/WiHubModalOption"
+                                android:layout_width="wrap_content"
+                                android:layout_marginEnd="12dp"
+                                android:drawableStart="@drawable/ic_nav_user"
+                                android:paddingEnd="18dp"
+                                android:text="Gerenciar plano e apoio" />
+
+                            <TextView
+                                android:id="@+id/btnSettingsSignOut"
+                                style="@style/WiHubModalOption"
+                                android:layout_width="wrap_content"
+                                android:drawableStart="@drawable/ic_app_uninstall"
+                                android:paddingEnd="18dp"
+                                android:text="Desconectar esta TV"
+                                android:textColor="#FFFF9A9A" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- PAINEL 5: SISTEMA -->
+                    <LinearLayout
+                        android:id="@+id/panelSystem"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:clipToPadding="false"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-black"
+                            android:text="Sistema e dispositivo"
+                            android:textColor="@color/brand_ivory"
+                            android:textSize="19sp" />
+
+                        <TextView
+                            android:id="@+id/txtSettingsSystemInfo"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:layout_marginBottom="18dp"
+                            android:lineSpacingExtra="3dp"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13.5sp" />
+
+                        <TextView
+                            android:id="@+id/btnSettingsOpenAndroid"
+                            style="@style/WiHubModalOption"
+                            android:layout_width="420dp"
+                            android:drawableStart="@drawable/ic_nav_settings"
+                            android:text="Abrir Configurações do Android TV" />
+                    </LinearLayout>
+                </FrameLayout>
+            </ScrollView>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

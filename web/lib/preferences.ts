@@ -7,9 +7,24 @@ export const MIN_UI_SCALE_PERCENT = 85;
 export const MAX_UI_SCALE_PERCENT = 120;
 export const DEFAULT_UI_SCALE_PERCENT = 100;
 export const MAX_ADDON_URLS = 10;
+export const MAX_PLAYLISTS = 10;
+export const MAX_ADDONS = 15;
+
+export interface PlaylistPreference {
+  name: string;
+  m3uUrl: string;
+  epgUrl: string;
+}
+
+export interface AddonPreference {
+  name: string;
+  manifestUrl: string;
+  enabled: boolean;
+}
 
 export interface TvPreferences {
-  // Canonical onboarding keys
+  // Canonical account-synced keys
+  showWeather: boolean;
   weatherCity: string;
   weatherLat: number | null;
   weatherLon: number | null;
@@ -17,17 +32,20 @@ export interface TvPreferences {
   wallpaperMode: WallpaperMode;
   wallpaperId: string;
   uiScalePercent: number;
+  playlists: PlaylistPreference[];
+  addons: AddonPreference[];
+  // Backward-compatible aliases consumed by existing Android TV versions
   m3uUrl: string;
   m3uName: string;
   epgUrl: string;
   addonUrls: string[];
-  // Backward-compatible aliases consumed by existing Android TV versions
   cityName: string;
   latitude: number | null;
   longitude: number | null;
 }
 
 export interface RawTvPreferencesInput {
+  showWeather?: unknown;
   weatherCity?: unknown;
   cityName?: unknown;
   weatherLat?: unknown;
@@ -39,6 +57,8 @@ export interface RawTvPreferencesInput {
   wallpaperMode?: unknown;
   wallpaperId?: unknown;
   uiScalePercent?: unknown;
+  playlists?: unknown;
+  addons?: unknown;
   m3uUrl?: unknown;
   m3uName?: unknown;
   epgUrl?: unknown;
@@ -46,6 +66,7 @@ export interface RawTvPreferencesInput {
 }
 
 export const DEFAULT_TV_PREFERENCES: TvPreferences = {
+  showWeather: true,
   weatherCity: "",
   weatherLat: null,
   weatherLon: null,
@@ -53,6 +74,8 @@ export const DEFAULT_TV_PREFERENCES: TvPreferences = {
   wallpaperMode: "auto",
   wallpaperId: "auto",
   uiScalePercent: DEFAULT_UI_SCALE_PERCENT,
+  playlists: [],
+  addons: [],
   m3uUrl: "",
   m3uName: "",
   epgUrl: "",
@@ -129,7 +152,63 @@ export function sanitizeAddonUrls(raw: unknown): string[] {
   return out;
 }
 
+function deriveAddonLabel(manifestUrl: string): string {
+  try {
+    const host = new URL(manifestUrl).hostname.replace(/^www\./i, "").trim();
+    return host || "Fonte personalizada";
+  } catch {
+    return "Fonte personalizada";
+  }
+}
+
+export function sanitizePlaylists(raw: unknown): PlaylistPreference[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: PlaylistPreference[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const m3uUrl = sanitizeHttpUrl(item.m3uUrl, 500);
+    if (!m3uUrl) continue;
+    const key = m3uUrl.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const name = sanitizeText(item.name, 80) || `Lista ${out.length + 1}`;
+    const epgUrl = sanitizeHttpUrl(item.epgUrl, 500);
+    out.push({ name, m3uUrl, epgUrl });
+    if (out.length >= MAX_PLAYLISTS) break;
+  }
+  return out;
+}
+
+export function sanitizeAddons(raw: unknown): AddonPreference[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: AddonPreference[] = [];
+  for (const item of raw) {
+    if (typeof item === "string") {
+      const url = sanitizeHttpUrl(item, 500);
+      if (!url) continue;
+      const key = url.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ name: deriveAddonLabel(url), manifestUrl: url, enabled: true });
+    } else if (isRecord(item)) {
+      const url = sanitizeHttpUrl(item.manifestUrl ?? item.url, 500);
+      if (!url) continue;
+      const key = url.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const name = sanitizeText(item.name, 80) || deriveAddonLabel(url);
+      const enabled = typeof item.enabled === "boolean" ? item.enabled : true;
+      out.push({ name, manifestUrl: url, enabled });
+    }
+    if (out.length >= MAX_ADDONS) break;
+  }
+  return out;
+}
+
 function buildNormalized(fields: {
+  showWeather: boolean;
   weatherCity: string;
   weatherLat: number | null;
   weatherLon: number | null;
@@ -137,10 +216,8 @@ function buildNormalized(fields: {
   wallpaperMode: WallpaperMode;
   wallpaperId: string;
   uiScalePercent: number;
-  m3uUrl: string;
-  m3uName: string;
-  epgUrl: string;
-  addonUrls: string[];
+  playlists: PlaylistPreference[];
+  addons: AddonPreference[];
 }): TvPreferences {
   const validWallId = isValidWallpaperId(fields.wallpaperId) ? fields.wallpaperId : "auto";
   const resolvedWallMode: WallpaperMode =
@@ -152,7 +229,17 @@ function buildNormalized(fields: {
   const lon = fields.weatherAuto || !hasValidCoordPair ? null : fields.weatherLon;
   const city = fields.weatherAuto ? "" : fields.weatherCity;
 
+  const firstPlaylist = fields.playlists[0];
+  const m3uUrl = firstPlaylist?.m3uUrl ?? "";
+  const m3uName = firstPlaylist?.name ?? "";
+  const epgUrl = firstPlaylist?.epgUrl ?? "";
+  const addonUrls = fields.addons
+    .filter((a) => a.enabled)
+    .map((a) => a.manifestUrl)
+    .slice(0, MAX_ADDON_URLS);
+
   return {
+    showWeather: fields.showWeather,
     weatherCity: city,
     weatherLat: lat,
     weatherLon: lon,
@@ -160,10 +247,12 @@ function buildNormalized(fields: {
     wallpaperMode: resolvedWallMode,
     wallpaperId: resolvedWallId,
     uiScalePercent: sanitizeUiScalePercent(fields.uiScalePercent, DEFAULT_UI_SCALE_PERCENT),
-    m3uUrl: fields.m3uUrl,
-    m3uName: fields.m3uUrl ? fields.m3uName : "",
-    epgUrl: fields.epgUrl,
-    addonUrls: fields.addonUrls,
+    playlists: fields.playlists,
+    addons: fields.addons,
+    m3uUrl,
+    m3uName,
+    epgUrl,
+    addonUrls,
     cityName: city,
     latitude: lat,
     longitude: lon,
@@ -172,10 +261,12 @@ function buildNormalized(fields: {
 
 export function sanitizeTvPreferences(raw: unknown): TvPreferences {
   if (!isRecord(raw)) {
-    return { ...DEFAULT_TV_PREFERENCES, addonUrls: [] };
+    return { ...DEFAULT_TV_PREFERENCES, playlists: [], addons: [], addonUrls: [] };
   }
 
   const input = raw as RawTvPreferencesInput;
+
+  const showWeather = typeof input.showWeather === "boolean" ? input.showWeather : true;
 
   const rawAuto =
     typeof input.weatherAuto === "boolean"
@@ -203,12 +294,26 @@ export function sanitizeTvPreferences(raw: unknown): TvPreferences {
       ? "auto"
       : "fixed";
 
-  const m3uUrl = sanitizeHttpUrl(input.m3uUrl, 500);
-  const m3uName = sanitizeText(input.m3uName, 80);
-  const epgUrl = sanitizeHttpUrl(input.epgUrl, 500);
-  const addonUrls = sanitizeAddonUrls(input.addonUrls);
+  let playlists: PlaylistPreference[];
+  if (Array.isArray(input.playlists)) {
+    playlists = sanitizePlaylists(input.playlists);
+  } else {
+    const m3uUrl = sanitizeHttpUrl(input.m3uUrl, 500);
+    const m3uName = sanitizeText(input.m3uName, 80);
+    const epgUrl = sanitizeHttpUrl(input.epgUrl, 500);
+    playlists = m3uUrl ? [{ name: m3uName || "Minha lista IPTV", m3uUrl, epgUrl }] : [];
+  }
+
+  let addons: AddonPreference[];
+  if (Array.isArray(input.addons)) {
+    addons = sanitizeAddons(input.addons);
+  } else {
+    const urls = sanitizeAddonUrls(input.addonUrls);
+    addons = urls.map((u) => ({ name: deriveAddonLabel(u), manifestUrl: u, enabled: true }));
+  }
 
   return buildNormalized({
+    showWeather,
     weatherCity,
     weatherLat,
     weatherLon,
@@ -216,10 +321,8 @@ export function sanitizeTvPreferences(raw: unknown): TvPreferences {
     wallpaperMode,
     wallpaperId,
     uiScalePercent: sanitizeUiScalePercent(input.uiScalePercent, DEFAULT_UI_SCALE_PERCENT),
-    m3uUrl,
-    m3uName,
-    epgUrl,
-    addonUrls,
+    playlists,
+    addons,
   });
 }
 
@@ -229,18 +332,16 @@ export function hasAnyPreferenceField(raw: unknown): boolean {
 }
 
 /**
- * Merges incoming onboarding preferences with previously saved account preferences.
- * - When `useSavedPreferences` is true, saved values are preserved unless overridden by a non-empty incoming value.
- * - When `useSavedPreferences` is false/omitted, explicit incoming fields win (including clearing optional fields),
- *   while omitted (`undefined`) fields fall back to `saved`.
- * - If the city changed without new valid coordinates, stale saved coordinates are cleared so geocoding can resolve them.
+ * Merges incoming onboarding or account/TV preferences with previously saved account preferences.
  */
 export function mergeTvPreferences(
   saved: TvPreferences | null,
   incomingRaw: unknown,
   options?: { useSavedPreferences?: boolean }
 ): TvPreferences {
-  const base = saved ? sanitizeTvPreferences(saved) : { ...DEFAULT_TV_PREFERENCES, addonUrls: [] };
+  const base = saved
+    ? sanitizeTvPreferences(saved)
+    : { ...DEFAULT_TV_PREFERENCES, playlists: [], addons: [], addonUrls: [] };
 
   if (!isRecord(incomingRaw) || !hasAnyPreferenceField(incomingRaw)) {
     return base;
@@ -248,6 +349,8 @@ export function mergeTvPreferences(
 
   const raw = incomingRaw as Record<string, unknown>;
   const preferSavedOnEmpty = Boolean(options?.useSavedPreferences && saved);
+
+  const showWeather = typeof raw.showWeather === "boolean" ? raw.showWeather : base.showWeather;
 
   const hasAuto = typeof raw.weatherAuto === "boolean" || typeof raw.autoLocation === "boolean";
   const hasCity = raw.weatherCity !== undefined || raw.cityName !== undefined;
@@ -287,7 +390,6 @@ export function mergeTvPreferences(
       weatherLat = incomingLat;
       weatherLon = incomingLon;
     } else if (cityChanged) {
-      // Never retain old city's coordinates when user picked a different city
       weatherLat = null;
       weatherLon = null;
     } else if (!preferSavedOnEmpty && (hasLat || hasLon) && (incomingLat === null || incomingLon === null)) {
@@ -324,39 +426,54 @@ export function mergeTvPreferences(
     uiScalePercent = sanitizeUiScalePercent(raw.uiScalePercent, base.uiScalePercent);
   }
 
-  let m3uUrl = base.m3uUrl;
-  if (raw.m3uUrl !== undefined) {
-    const clean = sanitizeHttpUrl(raw.m3uUrl, 500);
-    if (!preferSavedOnEmpty || clean !== "") {
-      m3uUrl = clean;
-    }
-  }
-
-  let m3uName = base.m3uName;
-  if (raw.m3uName !== undefined) {
-    const clean = sanitizeText(raw.m3uName, 80);
-    if (!preferSavedOnEmpty || clean !== "") {
-      m3uName = clean;
-    }
-  }
-
-  let epgUrl = base.epgUrl;
-  if (raw.epgUrl !== undefined) {
-    const clean = sanitizeHttpUrl(raw.epgUrl, 500);
-    if (!preferSavedOnEmpty || clean !== "") {
-      epgUrl = clean;
-    }
-  }
-
-  let addonUrls = base.addonUrls;
-  if (raw.addonUrls !== undefined) {
-    const clean = sanitizeAddonUrls(raw.addonUrls);
+  let playlists = base.playlists;
+  if (Array.isArray(raw.playlists)) {
+    const clean = sanitizePlaylists(raw.playlists);
     if (!preferSavedOnEmpty || clean.length > 0) {
-      addonUrls = clean;
+      playlists = clean;
+    }
+  } else if (raw.m3uUrl !== undefined || raw.m3uName !== undefined || raw.epgUrl !== undefined) {
+    const first = base.playlists[0];
+    let nextUrl = first?.m3uUrl ?? "";
+    let nextName = first?.name ?? "";
+    let nextEpg = first?.epgUrl ?? "";
+
+    if (raw.m3uUrl !== undefined) {
+      const clean = sanitizeHttpUrl(raw.m3uUrl, 500);
+      if (!preferSavedOnEmpty || clean !== "") nextUrl = clean;
+    }
+    if (raw.m3uName !== undefined) {
+      const clean = sanitizeText(raw.m3uName, 80);
+      if (!preferSavedOnEmpty || clean !== "") nextName = clean;
+    }
+    if (raw.epgUrl !== undefined) {
+      const clean = sanitizeHttpUrl(raw.epgUrl, 500);
+      if (!preferSavedOnEmpty || clean !== "") nextEpg = clean;
+    }
+
+    if (nextUrl) {
+      const rest = base.playlists.slice(1).filter((p) => p.m3uUrl.toLowerCase() !== nextUrl.toLowerCase());
+      playlists = [{ name: nextName || "Minha lista IPTV", m3uUrl: nextUrl, epgUrl: nextEpg }, ...rest];
+    } else if (!preferSavedOnEmpty) {
+      playlists = base.playlists.slice(1);
+    }
+  }
+
+  let addons = base.addons;
+  if (Array.isArray(raw.addons)) {
+    const clean = sanitizeAddons(raw.addons);
+    if (!preferSavedOnEmpty || clean.length > 0) {
+      addons = clean;
+    }
+  } else if (raw.addonUrls !== undefined) {
+    const cleanUrls = sanitizeAddonUrls(raw.addonUrls);
+    if (!preferSavedOnEmpty || cleanUrls.length > 0) {
+      addons = cleanUrls.map((u) => ({ name: deriveAddonLabel(u), manifestUrl: u, enabled: true }));
     }
   }
 
   return buildNormalized({
+    showWeather,
     weatherCity,
     weatherLat,
     weatherLon,
@@ -364,10 +481,8 @@ export function mergeTvPreferences(
     wallpaperMode,
     wallpaperId,
     uiScalePercent,
-    m3uUrl,
-    m3uName,
-    epgUrl,
-    addonUrls,
+    playlists,
+    addons,
   });
 }
 
@@ -379,9 +494,6 @@ export interface GeocodedCityResult {
   lon: number;
 }
 
-/**
- * Server-side geocoding fallback via Open-Meteo Geocoding API (3s timeout, silent null on failure).
- */
 export async function geocodeCityOpenMeteo(
   cityName: string,
   fetchImpl: typeof fetch = fetch,

@@ -52,6 +52,13 @@
         <TextView
             android:id="@+id/optMediaAction3"
             style="@style/WiHubModalOption"
-            android:text="Mais informações" />
+            android:layout_marginBottom="2dp"
+            android:text="Marcar como assistido" />
+
+        <TextView
+            android:id="@+id/optMediaAction4"
+            style="@style/WiHubModalOption"
+            android:text="Mais informações"
+            android:visibility="gone" />
     </com.wihub.tv.ui.AcrylicPopoverView>
 </FrameLayout>

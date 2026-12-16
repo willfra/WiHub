@@ -140,7 +140,14 @@ class CatalogActivity : WiHubBaseActivity() {
         super.onResume()
         if (!BillingManager.ensureStreamingAccess(this, finishIfBlocked = true)) return
         GraceBannerController.bind(this, findViewById(R.id.catalogGraceBanner), BillingManager.currentSnapshot(this))
-        refreshVisiblePosterBadges()
+        uiScope.launch {
+            WatchProgressDatabase.withDb {
+                WatchProgressDatabase.getInstance(this@CatalogActivity).refreshLibraryMemoryCache()
+            }
+            if (!isFinishing && !isDestroyed) {
+                refreshVisiblePosterBadges()
+            }
+        }
         // Silently refresh in background only if cache became stale (>20 min)
         CatalogCacheManager.triggerBackgroundRefresh(this, force = false)
     }
@@ -376,9 +383,9 @@ class CatalogActivity : WiHubBaseActivity() {
             val targetCard = selectTargetCardInShelf(attachedRv, preferredCenterX, preferredItemId)
             if (targetCard != null) {
                 isVerticalFocusTransitioning = false
+                (catalogShelvesRecycler.layoutManager as? PinnedTopShelfLayoutManager)
+                    ?.alignShelfToTop(targetShelfIdx)
                 targetCard.requestFocus()
-                (catalogShelvesRecycler.layoutManager as? LinearLayoutManager)
-                    ?.scrollToPositionWithOffset(targetShelfIdx, 0)
                 return
             }
         }
@@ -422,9 +429,9 @@ class CatalogActivity : WiHubBaseActivity() {
                             null
                         }
                         if (targetCard != null) {
+                            (catalogShelvesRecycler.layoutManager as? PinnedTopShelfLayoutManager)
+                                ?.alignShelfToTop(targetShelfIdx)
                             targetCard.requestFocus()
-                            (catalogShelvesRecycler.layoutManager as? LinearLayoutManager)
-                                ?.scrollToPositionWithOffset(targetShelfIdx, 0)
                             isVerticalFocusTransitioning = false
                         } else if (attemptsRemaining > 1) {
                             if (vh == null) {
@@ -627,7 +634,7 @@ class CatalogActivity : WiHubBaseActivity() {
                 mediaActions.showForMedia(item, anchor)
             }
         )
-        catalogShelvesRecycler.layoutManager = LinearLayoutManager(this)
+        catalogShelvesRecycler.layoutManager = PinnedTopShelfLayoutManager(this)
         catalogShelvesRecycler.itemAnimator = null
         catalogShelvesRecycler.adapter = shelfAdapter
     }

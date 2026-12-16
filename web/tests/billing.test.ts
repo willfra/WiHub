@@ -22,6 +22,15 @@ import {
 import { ALL_FIXED_WALLPAPERS } from "@/lib/wallpapers";
 import { verifyMercadoPagoWebhookSignature } from "@/lib/payments/mercadopago";
 import { parseBrlToCents, validateSupportAmount } from "@/lib/payments/provider";
+import {
+  resolveLwwRecord,
+  sanitizeLibraryBatch,
+  sanitizeWatchProgressBatch,
+} from "@/lib/mediaSync";
+import {
+  MAX_CUSTOM_WALLPAPER_BYTES,
+  validateCustomWallpaperUpload,
+} from "@/lib/deviceWallpapers";
 
 describe("WiHub Entitlement State Machine", () => {
   const baseNow = Date.UTC(2026, 11, 10, 12, 0, 0);
@@ -383,5 +392,70 @@ describe("Pairing Trial Grant & Denial Reasons", () => {
         deviceClaimedNow: false,
       })
     ).toEqual({ trialGranted: false, trialDenialReason: "already_active" });
+  });
+});
+
+describe("Cloud Media Sync (LWW + Tombstones) & Ephemeral Device Wallpapers", () => {
+  it("sanitizes playlists[] and addons[] with showWeather while preserving legacy aliases", () => {
+    const clean = sanitizeTvPreferences({
+      showWeather: false,
+      playlists: [
+        { name: "Lista Sala", m3uUrl: "https://iptv.example.com/a.m3u", epgUrl: "https://iptv.example.com/a.xml" },
+        { name: "Duplicada", m3uUrl: "HTTPS://IPTV.EXAMPLE.COM/A.M3U", epgUrl: "" },
+        { name: "Lista 2", m3uUrl: "https://iptv.example.com/b.m3u8", epgUrl: "" },
+        { name: "Invalida", m3uUrl: "ftp://bad.example.com/c.m3u", epgUrl: "" },
+      ],
+      addons: [
+        { name: "Fenix", manifestUrl: "https://fenix.example.com/manifest.json", enabled: true },
+        { name: "Desativado", manifestUrl: "https://off.example.com/manifest.json", enabled: false },
+      ],
+    });
+
+    expect(clean.showWeather).toBe(false);
+    expect(clean.playlists).toHaveLength(2);
+    expect(clean.m3uUrl).toBe("https://iptv.example.com/a.m3u");
+    expect(clean.m3uName).toBe("Lista Sala");
+    expect(clean.epgUrl).toBe("https://iptv.example.com/a.xml");
+    expect(clean.addons).toHaveLength(2);
+    expect(clean.addonUrls).toEqual(["https://fenix.example.com/manifest.json"]);
+  });
+
+  it("sanitizes watch progress and library batches and resolves LWW deterministically", () => {
+    const watch = sanitizeWatchProgressBatch([
+      { contentId: "tt12345", mediaType: "movie", title: "Antigo", positionMs: 1000, updatedAtMs: 100 },
+      { contentId: "tt12345", mediaType: "movie", title: "Novo", positionMs: 5000, completed: true, updatedAtMs: 200 },
+      { contentId: "", mediaType: "movie", title: "Inválido", updatedAtMs: 300 },
+    ]);
+    expect(watch).toHaveLength(1);
+    expect(watch[0].title).toBe("Novo");
+    expect(watch[0].completed).toBe(true);
+
+    const lib = sanitizeLibraryBatch([
+      { listType: "favorite", contentId: "tt12345", mediaType: "movie", name: "Filme A", updatedAtMs: 100 },
+      { listType: "invalid_list", contentId: "tt999", mediaType: "movie", name: "Ignorar", updatedAtMs: 200 },
+      { listType: "watch_later", contentId: "tt54321", mediaType: "series", name: "Série B", deletedAtMs: 500, updatedAtMs: 500 },
+    ]);
+    expect(lib).toHaveLength(2);
+    expect(lib[1].deletedAtMs).toBe(500);
+
+    const existing = { id: "a", updatedAtMs: 500, completed: true };
+    const staleIncoming = { id: "a", updatedAtMs: 400, completed: false };
+    const newerIncoming = { id: "a", updatedAtMs: 600, completed: false };
+    expect(resolveLwwRecord(existing, staleIncoming).completed).toBe(true);
+    expect(resolveLwwRecord(existing, newerIncoming).completed).toBe(false);
+  });
+
+  it("validates custom wallpaper upload MIME and size bounds", () => {
+    const valid = validateCustomWallpaperUpload(Buffer.alloc(2048, 1), "image/webp");
+    expect(valid.ok).toBe(true);
+
+    const badMime = validateCustomWallpaperUpload(Buffer.alloc(2048, 1), "image/svg+xml");
+    expect(badMime.ok).toBe(false);
+
+    const tooSmall = validateCustomWallpaperUpload(Buffer.alloc(10, 1), "image/jpeg");
+    expect(tooSmall.ok).toBe(false);
+
+    const tooLarge = validateCustomWallpaperUpload(Buffer.alloc(MAX_CUSTOM_WALLPAPER_BYTES + 1, 1), "image/jpeg");
+    expect(tooLarge.ok).toBe(false);
   });
 });

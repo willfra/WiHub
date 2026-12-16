@@ -891,7 +891,7 @@ class CatalogAndWatchTests {
 
     @Test
     fun watchProgressMigrationV9RebuildsLegacyV7AndBrokenV8SchemasAndSkipsCleanV9() {
-        assertEquals(9, WatchProgressDatabase.DB_VERSION)
+        assertEquals(10, WatchProgressDatabase.DB_VERSION)
         assertEquals(60_000L, WatchProgressDatabase.MIN_CONTINUE_POSITION_MS)
 
         // 1) Legacy v7 schema: has NOT NULL stremio_deep_link, no external_deep_link
@@ -924,8 +924,9 @@ class CatalogAndWatchTests {
         assertFalse(WatchProgressDatabase.needsLegacyDeepLinkRebuild(cleanCols))
         assertTrue(WatchProgressDatabase.buildLegacyDeepLinkMigrationSqlStatements(cleanCols).isEmpty())
 
-        // 4) Continue Watching query filters by >= 60s WITHOUT requiring >= 3% on long movies
+        // 4) Continue Watching query filters by >= 60s WITHOUT requiring >= 3% on long movies and excludes soft-deleted rows
         val recentWhere = WatchProgressDatabase.buildRecentContinueWhereClause(12)
+        assertTrue(recentWhere.contains("deleted_at = 0"))
         assertTrue(recentWhere.contains("position_ms >= 60000"))
         assertFalse(recentWhere.contains("position_ms * 100"))
     }
@@ -984,5 +985,142 @@ class CatalogAndWatchTests {
         )
         assertTrue(longEp.isCompleted())
         assertFalse(longEp.copy(positionMs = 42L * 60_000L).isCompleted())
+    }
+
+    @Test
+    fun seriesCompletionHelperRequiresAllReleasedEpisodesWatched() {
+        val released = listOf("tt900:1:1", "tt900:1:2", "tt900:1:3")
+        assertFalse(WatchProgressDatabase.isSeriesCompletedFromEpisodes(released, setOf("tt900:1:1", "tt900:1:2")))
+        assertTrue(WatchProgressDatabase.isSeriesCompletedFromEpisodes(released, setOf("tt900:1:1", "tt900:1:2", "tt900:1:3")))
+        assertFalse(WatchProgressDatabase.isSeriesCompletedFromEpisodes(emptyList(), setOf("tt900:1:1")))
+    }
+
+    @Test
+    fun cloudSyncMergePreservesDeviceLocalFieldsAndAppliesAccountAndDeviceWallpaper() {
+        val local = WiHubConfig(
+            cityName = "São Paulo",
+            latitude = -23.5505,
+            longitude = -46.6333,
+            showWeather = true,
+            autoLocation = false,
+            wallpaperId = "day_leaf",
+            uiScalePercent = 115,
+            userHiddenApps = listOf("com.netflix.ninja"),
+            appOrder = listOf("com.google.android.youtube.tv", "com.spotify.tv.android"),
+            knownConsoles = listOf(
+                com.wihub.tv.data.KnownLanConsole(consoleId = "xbox-1", kind = "xbox", name = "Xbox")
+            )
+        )
+        val remote = com.wihub.tv.billing.RemoteAccountConfig(
+            showWeather = false,
+            weatherCity = "Curitiba",
+            weatherLat = -25.4284,
+            weatherLon = -49.2733,
+            weatherAuto = false,
+            wallpaperMode = "fixed",
+            wallpaperId = "night_ginkgo",
+            playlists = listOf(
+                com.wihub.tv.billing.RemotePlaylistEntry("Casa", "https://iptv.example.com/a.m3u", "https://iptv.example.com/a.xml")
+            ),
+            addons = listOf(
+                com.wihub.tv.billing.RemoteAddonEntry("Extra", "https://addon.example.com/manifest.json", true)
+            )
+        )
+        val deviceWall = com.wihub.tv.billing.RemoteDeviceWallpaperMeta(
+            mode = "custom",
+            wallpaperId = "custom",
+            pendingTransferId = null,
+            hasPendingImage = false
+        )
+
+        val merged = com.wihub.tv.data.CloudSyncManager.mergeCloudConfigIntoLocal(
+            local = local,
+            remote = remote,
+            deviceWall = deviceWall,
+            hasLocalCustomFile = true
+        )
+
+        // Account fields applied
+        assertFalse(merged.config.showWeather)
+        assertEquals("Curitiba", merged.config.cityName)
+        assertEquals(-25.4284, merged.config.latitude, 0.0001)
+        assertEquals("custom", merged.config.wallpaperId)
+        assertTrue(merged.playlistsChanged)
+        assertTrue(merged.addonsChanged)
+        assertEquals("https://iptv.example.com/a.m3u", merged.config.playlists.first().m3uUrl)
+        assertEquals("https://addon.example.com/manifest.json", merged.config.addons.first().manifestUrl)
+
+        // Device-local fields MUST remain untouched
+        assertEquals(115, merged.config.uiScalePercent)
+        assertEquals(listOf("com.netflix.ninja"), merged.config.userHiddenApps)
+        assertEquals(listOf("com.google.android.youtube.tv", "com.spotify.tv.android"), merged.config.appOrder)
+        assertEquals(1, merged.config.knownConsoles.size)
+    }
+
+    @Test
+    fun accountClientParsesRemoteConfigAndMediaSyncResponsesCleanly() {
+        val cfgJson = """
+            {
+              "config": {
+                "showWeather": true,
+                "weatherCity": "Florianópolis",
+                "weatherLat": -27.5954,
+                "weatherLon": -48.5480,
+                "weatherAuto": false,
+                "wallpaperMode": "fixed",
+                "wallpaperId": "night_coast",
+                "playlists": [{"name": "Sala", "m3uUrl": "https://x/a.m3u", "epgUrl": "https://x/e.xml"}],
+                "addons": [{"name": "A1", "manifestUrl": "https://x/manifest.json", "enabled": true}]
+              },
+              "deviceWallpaper": {
+                "mode": "custom",
+                "wallpaperId": "custom",
+                "pendingTransferId": "11111111-2222-3333-4444-555555555555",
+                "hasPendingImage": true
+              }
+            }
+        """.trimIndent()
+        val parsedCfg = com.wihub.tv.billing.WiHubAccountClient.parseRemoteConfigResponse(cfgJson)
+        assertNotNull(parsedCfg)
+        assertEquals("Florianópolis", parsedCfg!!.config!!.weatherCity)
+        assertEquals(1, parsedCfg.config!!.playlists.size)
+        assertEquals("11111111-2222-3333-4444-555555555555", parsedCfg.deviceWallpaper!!.pendingTransferId)
+
+        val mediaJson = """
+            {
+              "ok": true,
+              "serverTimeMs": 1797440210000,
+              "watchProgress": [
+                {
+                  "contentId": "tt0816692",
+                  "mediaType": "movie",
+                  "title": "Interestelar",
+                  "completed": true,
+                  "positionMs": 1000,
+                  "durationMs": 1000,
+                  "updatedAtMs": 1797440200000,
+                  "deletedAtMs": 0
+                }
+              ],
+              "libraryItems": [
+                {
+                  "listType": "favorite",
+                  "contentId": "tt0816692",
+                  "mediaType": "movie",
+                  "name": "Interestelar",
+                  "addedAtMs": 1797440100000,
+                  "updatedAtMs": 1797440100000,
+                  "deletedAtMs": 0
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedMedia = com.wihub.tv.billing.WiHubAccountClient.parseMediaSyncResponse(mediaJson)
+        assertNotNull(parsedMedia)
+        assertEquals(1797440210000L, parsedMedia!!.serverTimeMs)
+        assertEquals(1, parsedMedia.watchProgress.size)
+        assertTrue(parsedMedia.watchProgress[0].completed)
+        assertEquals(1, parsedMedia.libraryItems.size)
+        assertEquals("favorite", parsedMedia.libraryItems[0].listType)
     }
 }

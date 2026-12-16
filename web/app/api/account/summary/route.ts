@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
-import { ensureOnboardingSchema, getSql } from "@/lib/db";
+import { ensureCloudSyncSchema, getSql } from "@/lib/db";
 import { buildEconomyReport } from "@/lib/economy";
 import { getUserEntitlement, MAX_DEVICES_PER_USER } from "@/lib/entitlement";
 import { isSandboxPaymentMode } from "@/lib/payments/mercadopago";
 import { sanitizeTvPreferences } from "@/lib/preferences";
+import {
+  defaultDeviceWallpaperMeta,
+  getUserDevicesWallpaperMeta,
+} from "@/lib/deviceWallpapers";
 
 export async function GET() {
   try {
@@ -13,14 +17,14 @@ export async function GET() {
       return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
     }
     const sql = getSql();
-    await ensureOnboardingSchema(sql);
+    await ensureCloudSyncSchema(sql);
 
     const ent = await getUserEntitlement(user.id);
     if (!ent) {
       return NextResponse.json({ error: "Conta não encontrada." }, { status: 404 });
     }
 
-    const [devices, payments, usageRows, prefRows] = await Promise.all([
+    const [devices, payments, usageRows, prefRows, wallpaperMap] = await Promise.all([
       sql`
         SELECT id, device_name, app_version, last_seen_at, created_at
         FROM devices
@@ -46,6 +50,7 @@ export async function GET() {
         WHERE user_id = ${user.id}
         LIMIT 1
       `,
+      getUserDevicesWallpaperMeta(user.id),
     ]);
 
     const usage = usageRows[0]
@@ -78,7 +83,10 @@ export async function GET() {
       },
       economy: buildEconomyReport(usage),
       maxDevices: MAX_DEVICES_PER_USER,
-      devices,
+      devices: devices.map((d) => ({
+        ...d,
+        wallpaper: wallpaperMap.get(String(d.id)) ?? defaultDeviceWallpaperMeta(String(d.id)),
+      })),
       payments,
       savedPreferences,
       savedPreferencesUpdatedAt,

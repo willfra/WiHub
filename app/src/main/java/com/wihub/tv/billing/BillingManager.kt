@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import com.wihub.tv.data.AddonConfig
+import com.wihub.tv.data.CloudSyncManager
 import com.wihub.tv.data.PlaylistConfig
 import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WiHubConfig
@@ -48,6 +49,7 @@ object BillingManager {
     fun init(context: Context) {
         val store = AccountSessionStore(context)
         evaluateLocal(context, store)
+        CloudSyncManager.init(context)
         initialized = true
     }
 
@@ -188,6 +190,7 @@ object BillingManager {
         }
 
         result.initialConfig?.let { applyInitialRemoteConfig(context, it) }
+        CloudSyncManager.syncAllInBackground(context, force = true)
         return evaluateLocal(context, store)
     }
 

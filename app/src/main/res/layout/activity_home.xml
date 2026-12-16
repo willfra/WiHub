@@ -1335,11 +1335,18 @@
             android:text="Minha conta e apoio" />
 
         <TextView
+            android:id="@+id/optSettingsFull"
+            style="@style/WiHubModalOption"
+            android:layout_marginBottom="2dp"
+            android:drawableStart="@drawable/ic_nav_settings"
+            android:text="Todas as configurações" />
+
+        <TextView
             android:id="@+id/optSettingsQr"
             style="@style/WiHubModalOption"
             android:layout_marginBottom="2dp"
             android:drawableStart="@drawable/ic_qr"
-            android:text="Configurar pelo celular (QR)" />
+            android:text="Configurar pelo celular (Site)" />
 
         <TextView
             android:id="@+id/optSettingsWallpaper"

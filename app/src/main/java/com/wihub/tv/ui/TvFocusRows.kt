@@ -264,3 +264,29 @@ class AlignedTvLinearLayoutManager(
         return true
     }
 }
+
+/**
+ * [LinearLayoutManager] vertical para prateleiras de TV ([CatalogActivity]) que desativa o
+ * auto-scroll errático de `requestChildRectangleOnScreen` disparado pelo Android ao focar cards
+ * internos (horizontalmente ou durante scale/expansão). O alinhamento vertical fica 100%
+ * determinístico sob controle de [alignShelfToTop], eliminando o desencaixe e recorte da prateleira.
+ */
+class PinnedTopShelfLayoutManager(
+    context: Context
+) : LinearLayoutManager(context, VERTICAL, false) {
+
+    override fun requestChildRectangleOnScreen(
+        parent: RecyclerView,
+        child: View,
+        rect: Rect,
+        immediate: Boolean,
+        focusedChildVisible: Boolean
+    ): Boolean {
+        return false
+    }
+
+    fun alignShelfToTop(position: Int) {
+        if (position < 0) return
+        scrollToPositionWithOffset(position, 0)
+    }
+}

@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.wihub.tv.R
 import com.wihub.tv.billing.BillingManager
 import com.wihub.tv.catalog.ReleaseDateUtils
+import com.wihub.tv.data.CloudSyncManager
 import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WatchProgressItem
 import com.wihub.tv.player.PlayerActivity
@@ -87,6 +88,7 @@ class UserAreaActivity : WiHubBaseActivity() {
         super.onResume()
         refreshAccountBadge()
         BillingManager.syncInBackground(this, force = false)
+        CloudSyncManager.syncAllInBackground(this, force = false)
         loadAllSections()
     }
 

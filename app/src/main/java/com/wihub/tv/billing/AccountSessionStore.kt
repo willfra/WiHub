@@ -64,6 +64,26 @@ class AccountSessionStore(context: Context) {
         get() = prefs.getString(KEY_SUPPORT_SHORT_URL, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_SUPPORT_SHORT_URL, value.trim()).apply()
 
+    var lastMediaSyncMs: Long
+        get() = prefs.getLong(KEY_LAST_MEDIA_SYNC_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_MEDIA_SYNC_MS, value.coerceAtLeast(0L)).apply()
+
+    var lastConfigSyncMs: Long
+        get() = prefs.getLong(KEY_LAST_CONFIG_SYNC_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_CONFIG_SYNC_MS, value.coerceAtLeast(0L)).apply()
+
+    var lastDeliveredWallpaperTransferId: String
+        get() = prefs.getString(KEY_LAST_WALLPAPER_TRANSFER_ID, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_LAST_WALLPAPER_TRANSFER_ID, value.trim()).apply()
+
+    var deviceWallpaperMode: String
+        get() = prefs.getString(KEY_DEVICE_WALLPAPER_MODE, "inherit").orEmpty()
+        set(value) = prefs.edit().putString(KEY_DEVICE_WALLPAPER_MODE, value.trim()).apply()
+
+    var deviceWallpaperId: String
+        get() = prefs.getString(KEY_DEVICE_WALLPAPER_ID, "auto").orEmpty()
+        set(value) = prefs.edit().putString(KEY_DEVICE_WALLPAPER_ID, value.trim()).apply()
+
     /**
      * Legacy persisted flag kept for backward compatibility only.
      * Boot-time onboarding visibility is now governed by [FirstRunLinkPolicy] using
@@ -177,6 +197,11 @@ class AccountSessionStore(context: Context) {
             .remove(KEY_LAST_SYNCED_AT_MS)
             .remove(KEY_SUPPORT_SHORT_URL)
             .remove(KEY_ECONOMY_JSON)
+            .remove(KEY_LAST_MEDIA_SYNC_MS)
+            .remove(KEY_LAST_CONFIG_SYNC_MS)
+            .remove(KEY_LAST_WALLPAPER_TRANSFER_ID)
+            .remove(KEY_DEVICE_WALLPAPER_MODE)
+            .remove(KEY_DEVICE_WALLPAPER_ID)
             .apply()
     }
 
@@ -196,6 +221,11 @@ class AccountSessionStore(context: Context) {
         private const val KEY_LIVE_WINDOW_START_MS = "live_window_start_ms"
         private const val KEY_LIVE_SESSIONS_COUNT = "live_sessions_count"
         private const val KEY_LAST_LIVE_SESSION_MS = "last_live_session_ms"
+        private const val KEY_LAST_MEDIA_SYNC_MS = "last_media_sync_ms"
+        private const val KEY_LAST_CONFIG_SYNC_MS = "last_config_sync_ms"
+        private const val KEY_LAST_WALLPAPER_TRANSFER_ID = "last_wallpaper_transfer_id"
+        private const val KEY_DEVICE_WALLPAPER_MODE = "device_wallpaper_mode"
+        private const val KEY_DEVICE_WALLPAPER_ID = "device_wallpaper_id"
         private const val LIVE_SESSION_DEBOUNCE_MS = 30L * 60L * 1000L
         private const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
 

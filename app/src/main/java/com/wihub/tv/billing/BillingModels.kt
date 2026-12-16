@@ -193,6 +193,96 @@ data class EntitlementSyncResult(
     val revoked: Boolean = false
 )
 
+data class RemotePlaylistEntry(
+    val name: String,
+    val m3uUrl: String,
+    val epgUrl: String = ""
+)
+
+data class RemoteAddonEntry(
+    val name: String,
+    val manifestUrl: String,
+    val enabled: Boolean = true
+)
+
+data class RemoteAccountConfig(
+    val showWeather: Boolean = true,
+    val weatherCity: String = "",
+    val weatherLat: Double? = null,
+    val weatherLon: Double? = null,
+    val weatherAuto: Boolean = true,
+    val wallpaperMode: String = "auto",
+    val wallpaperId: String = "auto",
+    val playlists: List<RemotePlaylistEntry> = emptyList(),
+    val addons: List<RemoteAddonEntry> = emptyList()
+)
+
+data class RemoteDeviceWallpaperMeta(
+    val mode: String = "inherit", // inherit | auto | fixed | custom
+    val wallpaperId: String = "auto",
+    val pendingTransferId: String? = null,
+    val hasPendingImage: Boolean = false,
+    val deliveredAt: String? = null,
+    val updatedAt: String? = null
+)
+
+data class RemoteConfigResponse(
+    val config: RemoteAccountConfig? = null,
+    val updatedAt: String? = null,
+    val deviceWallpaper: RemoteDeviceWallpaperMeta? = null,
+    val revoked: Boolean = false
+)
+
+data class PendingWallpaperDownload(
+    val transferId: String,
+    val bytes: ByteArray,
+    val mime: String
+)
+
+data class SyncWatchProgressRecord(
+    val contentId: String,
+    val mediaType: String,
+    val title: String,
+    val subtitle: String,
+    val backdropUrl: String,
+    val streamUrl: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val logoUrl: String,
+    val streamLabel: String,
+    val completed: Boolean,
+    val hiddenFromContinue: Boolean,
+    val sourceManifestUrl: String,
+    val updatedAtMs: Long,
+    val deletedAtMs: Long
+)
+
+data class SyncLibraryItemRecord(
+    val listType: String,
+    val contentId: String,
+    val mediaType: String,
+    val name: String,
+    val posterUrl: String,
+    val backgroundUrl: String,
+    val releaseInfo: String,
+    val imdbRating: String,
+    val description: String,
+    val logoUrl: String,
+    val sourceManifestUrl: String,
+    val releasedAt: String,
+    val savedAsUpcoming: Boolean,
+    val addedAtMs: Long,
+    val updatedAtMs: Long,
+    val deletedAtMs: Long
+)
+
+data class MediaSyncResponse(
+    val serverTimeMs: Long = 0L,
+    val watchProgress: List<SyncWatchProgressRecord> = emptyList(),
+    val libraryItems: List<SyncLibraryItemRecord> = emptyList(),
+    val revoked: Boolean = false
+)
+
 data class BillingSnapshot(
     val state: AccessState,
     val email: String = "",

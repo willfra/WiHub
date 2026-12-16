@@ -63,12 +63,6 @@ const CITY_PRESETS = [
   { name: "Salvador", lat: -12.9714, lon: -38.5014 },
 ];
 
-const UI_SCALE_OPTIONS = [
-  { percent: 90, label: "90%", title: "Compacta", hint: "Mais conteúdo visível na tela" },
-  { percent: 100, label: "100%", title: "Padrão", hint: "Equilíbrio ideal para a sala" },
-  { percent: 110, label: "110%", title: "Ampliada", hint: "Textos e cartões maiores" },
-] as const;
-
 function formatPairingInput(raw: string): string {
   const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (/^\d{1,4}$/.test(clean)) {
@@ -469,8 +463,6 @@ export function ActivateTvClient({
             <span className="wihub-tabular font-semibold">21:45</span>
             <span className="text-[#f7f5ea]/30">·</span>
             <span>{weatherAuto ? "22 °C · Auto" : `22 °C ${previewWeatherLabel}`}</span>
-            <span className="text-[#f7f5ea]/30">·</span>
-            <span className="wihub-tabular text-[#ddf477]/90">Escala {uiScalePercent}%</span>
           </div>
 
           <h2 className="wihub-heading text-[26px] sm:text-[30px] font-bold text-[#f7f5ea]">
@@ -863,41 +855,11 @@ export function ActivateTvClient({
                   </div>
                 </div>
 
-                {/* Escala da Interface */}
-                <div className="space-y-2.5 border-t border-[#f7f5ea]/10 pt-4">
-                  <span className="block text-[12.5px] font-medium text-[#f7f5ea]/66">
-                    Tamanho da interface na TV
-                  </span>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {UI_SCALE_OPTIONS.map((opt) => {
-                      const selected = uiScalePercent === opt.percent;
-                      return (
-                        <button
-                          key={opt.percent}
-                          type="button"
-                          onClick={() => setUiScalePercent(opt.percent)}
-                          className={`rounded-[10px] border px-3 py-2.5 text-left transition-colors cursor-pointer ${
-                            selected
-                              ? "border-[#ddf477] bg-[#ddf477]/[0.09]"
-                              : "border-[#f7f5ea]/12 bg-[#f7f5ea]/[0.02] hover:border-[#f7f5ea]/25"
-                          }`}
-                        >
-                          <div
-                            className={`wihub-tabular text-[15px] font-bold ${
-                              selected ? "text-[#ddf477]" : "text-[#f7f5ea]"
-                            }`}
-                          >
-                            {opt.label}
-                          </div>
-                          <div className="text-[12px] font-medium text-[#f7f5ea]/82">{opt.title}</div>
-                          <div className="mt-0.5 text-[10.5px] leading-[1.35] text-[#f7f5ea]/45">
-                            {opt.hint}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                {/* Nota sobre escala por dispositivo */}
+                <p className="border-t border-[#f7f5ea]/10 pt-4 text-[12px] leading-[1.5] text-[#f7f5ea]/50">
+                  O tamanho da interface (escala) é configurado diretamente em cada TV ou
+                  dispositivo, pois varia conforme o tamanho da tela.
+                </p>
 
                 <div className="flex items-center justify-between pt-1">
                   <button

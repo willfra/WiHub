@@ -156,6 +156,20 @@ class SearchActivity : WiHubBaseActivity() {
         loadTrendingSuggestions()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::mediaAdapter.isInitialized) {
+            uiScope.launch {
+                WatchProgressDatabase.withDb {
+                    WatchProgressDatabase.getInstance(this@SearchActivity).refreshLibraryMemoryCache()
+                }
+                if (!isFinishing && !isDestroyed) {
+                    mediaAdapter.refreshBadgesOnly()
+                }
+            }
+        }
+    }
+
     override fun onPause() {
         inlineTrailers.releaseAll()
         super.onPause()

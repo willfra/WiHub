@@ -2269,25 +2269,33 @@ class PlayerActivity : WiHubBaseActivity() {
             durationMs = dur,
             creditsStartMs = activeCreditsStartMs
         )
-        WatchProgressDatabase.saveAsync(
-            applicationContext,
-            WatchProgressItem(
-                contentId = req.contentId,
-                mediaType = req.mediaType,
-                title = req.title,
-                subtitle = req.subtitle,
-                backdropUrl = req.backdropUrl,
-                streamUrl = activeUrl,
-                externalDeepLink = "",
-                positionMs = if (completed && dur > 0L) dur else pos,
-                durationMs = dur,
-                updatedAt = System.currentTimeMillis(),
-                logoUrl = activeLogoUrl,
-                streamLabel = activeLabel,
-                completed = completed,
-                sourceManifestUrl = req.sourceManifestUrl
-            )
+        val wpItem = WatchProgressItem(
+            contentId = req.contentId,
+            mediaType = req.mediaType,
+            title = req.title,
+            subtitle = req.subtitle,
+            backdropUrl = req.backdropUrl,
+            streamUrl = activeUrl,
+            externalDeepLink = "",
+            positionMs = if (completed && dur > 0L) dur else pos,
+            durationMs = dur,
+            updatedAt = System.currentTimeMillis(),
+            logoUrl = activeLogoUrl,
+            streamLabel = activeLabel,
+            completed = completed,
+            sourceManifestUrl = req.sourceManifestUrl
         )
+        val appCtx = applicationContext
+        val episodesSnapshot = seriesEpisodes.filter { !it.isUpcoming() }
+        WatchProgressDatabase.ioScope.launch {
+            runCatching {
+                val db = WatchProgressDatabase.getInstance(appCtx)
+                db.upsert(wpItem)
+                if (completed && req.mediaType == "series" && episodesSnapshot.isNotEmpty()) {
+                    db.syncSeriesCompletionFromEpisodes(wpItem.toMediaSummary(), episodesSnapshot)
+                }
+            }
+        }
     }
 
     private fun updateVodOsdProgress() {
