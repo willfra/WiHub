@@ -6,12 +6,17 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.wihub.tv.billing.MonthlyUsageStats
 import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.catalog.ReleaseDateUtils
+import com.wihub.tv.player.PlaybackCreditsPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
@@ -38,7 +43,8 @@ data class WatchProgressItem(
         return ((positionMs.coerceIn(0L, durationMs) * 100L) / durationMs).toInt().coerceIn(0, 100)
     }
 
-    fun isCompleted(): Boolean = completed || (durationMs > 0L && progressPercent() >= 95)
+    fun isCompleted(): Boolean = completed ||
+        PlaybackCreditsPolicy.isReachedCreditsOrCompleted(mediaType, positionMs, durationMs, null)
 
     fun remainingLabel(): String {
         if (isCompleted()) return "Assistido"
@@ -86,34 +92,14 @@ data class WatchNowCandidate(
 )
 
 class WatchProgressDatabase(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "wihub_watch.db", null, 8) {
+    SQLiteOpenHelper(context.applicationContext, "wihub_watch.db", null, DB_VERSION) {
 
     init {
         runCatching { setWriteAheadLoggingEnabled(true) }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE watch_progress (
-                content_id TEXT PRIMARY KEY,
-                media_type TEXT NOT NULL,
-                title TEXT NOT NULL,
-                subtitle TEXT NOT NULL,
-                backdrop_url TEXT NOT NULL,
-                stream_url TEXT NOT NULL,
-                external_deep_link TEXT NOT NULL DEFAULT '',
-                position_ms INTEGER NOT NULL,
-                duration_ms INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL,
-                logo_url TEXT NOT NULL DEFAULT '',
-                stream_label TEXT NOT NULL DEFAULT '',
-                completed INTEGER NOT NULL DEFAULT 0,
-                hidden_from_continue INTEGER NOT NULL DEFAULT 0,
-                source_manifest_url TEXT NOT NULL DEFAULT ''
-            )
-            """.trimIndent()
-        )
+        db.execSQL(buildCreateWatchProgressTableSql("watch_progress"))
         createUserLibraryTable(db)
     }
 
@@ -121,42 +107,70 @@ class WatchProgressDatabase(context: Context) :
         if (oldVersion < 2) {
             runCatching {
                 db.execSQL("ALTER TABLE watch_progress ADD COLUMN logo_url TEXT NOT NULL DEFAULT ''")
-            }
+            }.onFailure { safeLogE(TAG, "onUpgrade v2 failed", it) }
         }
         if (oldVersion < 3) {
             runCatching {
                 db.execSQL("ALTER TABLE watch_progress ADD COLUMN stream_label TEXT NOT NULL DEFAULT ''")
-            }
+            }.onFailure { safeLogE(TAG, "onUpgrade v3 failed", it) }
         }
         if (oldVersion < 4) {
             runCatching {
                 db.execSQL("ALTER TABLE watch_progress ADD COLUMN completed INTEGER NOT NULL DEFAULT 0")
-            }
-            createUserLibraryTable(db)
+            }.onFailure { safeLogE(TAG, "onUpgrade v4 failed", it) }
+            runCatching { createUserLibraryTable(db) }
+                .onFailure { safeLogE(TAG, "onUpgrade v4 createUserLibraryTable failed", it) }
         }
         if (oldVersion < 5) {
             runCatching {
                 db.execSQL("ALTER TABLE watch_progress ADD COLUMN hidden_from_continue INTEGER NOT NULL DEFAULT 0")
-            }
+            }.onFailure { safeLogE(TAG, "onUpgrade v5 failed", it) }
         }
         if (oldVersion < 6) {
             runCatching {
                 db.execSQL("ALTER TABLE watch_progress ADD COLUMN source_manifest_url TEXT NOT NULL DEFAULT ''")
-            }
+            }.onFailure { safeLogE(TAG, "onUpgrade v6 failed", it) }
         }
         if (oldVersion < 7) {
             runCatching {
                 db.execSQL("ALTER TABLE user_library ADD COLUMN released_at TEXT NOT NULL DEFAULT ''")
-            }
+            }.onFailure { safeLogE(TAG, "onUpgrade v7 released_at failed", it) }
             runCatching {
                 db.execSQL("ALTER TABLE user_library ADD COLUMN saved_as_upcoming INTEGER NOT NULL DEFAULT 0")
-            }
+            }.onFailure { safeLogE(TAG, "onUpgrade v7 saved_as_upcoming failed", it) }
         }
         if (oldVersion < 8) {
             runCatching {
                 db.execSQL("ALTER TABLE watch_progress ADD COLUMN external_deep_link TEXT NOT NULL DEFAULT ''")
+            }.onFailure { safeLogE(TAG, "onUpgrade v8 failed", it) }
+        }
+        if (oldVersion < 9) {
+            runCatching {
+                val existingColumns = readTableColumns(db, "watch_progress")
+                if (needsLegacyDeepLinkRebuild(existingColumns)) {
+                    val statements = buildLegacyDeepLinkMigrationSqlStatements(existingColumns)
+                    db.beginTransaction()
+                    try {
+                        statements.forEach { sql -> db.execSQL(sql) }
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                }
+            }.onFailure { safeLogE(TAG, "onUpgrade v9 watch_progress rebuild failed", it) }
+        }
+    }
+
+    private fun readTableColumns(db: SQLiteDatabase, tableName: String): Set<String> {
+        val columns = LinkedHashSet<String>()
+        db.rawQuery("PRAGMA table_info($tableName)", null).use { c ->
+            val nameIndex = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                val colName = if (nameIndex >= 0) c.getString(nameIndex) else c.getString(1)
+                if (!colName.isNullOrBlank()) columns.add(colName)
             }
         }
+        return columns
     }
 
     private fun createUserLibraryTable(db: SQLiteDatabase) {
@@ -203,41 +217,37 @@ class WatchProgressDatabase(context: Context) :
             put("hidden_from_continue", 0)
             put("source_manifest_url", item.sourceManifestUrl)
         }
-        db.insertWithOnConflict("watch_progress", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-
-        // Once playback actually progresses, automatically remove from "Assistir depois"
-        val baseId = item.contentId.substringBefore(":").trim()
-        removeFromLibrary(LIST_WATCH_LATER, item.contentId)
-        if (baseId.isNotEmpty() && baseId != item.contentId.trim()) {
-            removeFromLibrary(LIST_WATCH_LATER, baseId)
+        val rowId = db.insertWithOnConflict("watch_progress", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        handleUpsertRowId(rowId, item.contentId) {
+            // Once playback actually progresses, automatically remove from "Assistir depois"
+            val baseId = item.contentId.substringBefore(":").trim()
+            removeFromLibrary(LIST_WATCH_LATER, item.contentId)
+            if (baseId.isNotEmpty() && baseId != item.contentId.trim()) {
+                removeFromLibrary(LIST_WATCH_LATER, baseId)
+            }
+            bumpDataVersion()
         }
-        dataVersion.incrementAndGet()
     }
 
     /** Removes an item ONLY from Home "Continuar assistindo", preserving it in "Minha área" history. */
     fun hideFromContinueWatching(contentId: String) {
         val cv = ContentValues().apply { put("hidden_from_continue", 1) }
         writableDatabase.update("watch_progress", cv, "content_id = ?", arrayOf(contentId))
-        dataVersion.incrementAndGet()
+        bumpDataVersion()
     }
 
     /** Permanently removes an item from both Watch History ("Minha área") and Continue Watching. */
     fun remove(contentId: String) {
         writableDatabase.delete("watch_progress", "content_id = ?", arrayOf(contentId))
-        dataVersion.incrementAndGet()
+        bumpDataVersion()
     }
 
     /**
-     * Home "Continuar assistindo": only genuinely in-progress items (>= 90s watched AND >= 3% of
-     * duration so accidental 1% clicks never pollute Home) and not hidden by the user.
+     * Home "Continuar assistindo": only genuinely in-progress items (>= 60s watched)
+     * and not hidden by the user. Does not impose a percentage floor on long movies.
      */
     fun listRecent(limit: Int = 12): List<WatchProgressItem> =
-        queryWatchProgress(
-            "WHERE completed = 0 AND hidden_from_continue = 0 " +
-                "AND position_ms >= $MIN_CONTINUE_POSITION_MS " +
-                "AND (duration_ms <= 0 OR (position_ms * 100 / duration_ms) >= $MIN_CONTINUE_PERCENT) " +
-                "ORDER BY updated_at DESC LIMIT $limit"
-        )
+        queryWatchProgress(buildRecentContinueWhereClause(limit))
 
     /** User Area "Assistidos e onde parou": complete watch history (including items dismissed from Home). */
     fun listWatchedHistory(limit: Int = 30): List<WatchProgressItem> =
@@ -350,7 +360,7 @@ class WatchProgressDatabase(context: Context) :
         if (listType == LIST_WATCH_LATER) {
             cachedNewlyReleasedIds = cachedNewlyReleasedIds - cleanId
         }
-        dataVersion.incrementAndGet()
+        bumpDataVersion()
     }
 
     fun updateLibraryReleaseDate(contentId: String, releasedAt: String) {
@@ -366,7 +376,7 @@ class WatchProgressDatabase(context: Context) :
         )
         if (updated > 0) {
             refreshLibraryMemoryCache()
-            dataVersion.incrementAndGet()
+            bumpDataVersion()
         }
     }
 
@@ -381,7 +391,7 @@ class WatchProgressDatabase(context: Context) :
         if (listType == LIST_WATCH_LATER) {
             cachedNewlyReleasedIds = cachedNewlyReleasedIds - cleanId
         }
-        dataVersion.incrementAndGet()
+        bumpDataVersion()
     }
 
     /**
@@ -401,7 +411,7 @@ class WatchProgressDatabase(context: Context) :
         } else {
             updateCacheOnAdd(listType, cleanId)
         }
-        dataVersion.incrementAndGet()
+        bumpDataVersion()
         ioScope.launch {
             if (wasIn) {
                 removeFromLibrary(listType, cleanId)
@@ -486,10 +496,11 @@ class WatchProgressDatabase(context: Context) :
         listLibraryEntries(listType, limit).map { it.item }
 
     companion object {
+        private const val TAG = "WiHubWatchDb"
+        const val DB_VERSION = 9
         const val LIST_FAVORITE = "favorite"
         const val LIST_WATCH_LATER = "watch_later"
-        const val MIN_CONTINUE_POSITION_MS = 90_000L // >= 1m30s watched
-        const val MIN_CONTINUE_PERCENT = 3           // >= 3% (ignores accidental 1% clicks)
+        const val MIN_CONTINUE_POSITION_MS = 60_000L // >= 60s watched
 
         @Volatile
         private var instance: WatchProgressDatabase? = null
@@ -498,7 +509,109 @@ class WatchProgressDatabase(context: Context) :
         private val dbDispatcher = Dispatchers.IO.limitedParallelism(1)
         val ioScope: CoroutineScope = CoroutineScope(SupervisorJob() + dbDispatcher)
         val dataVersion: AtomicLong = AtomicLong(0L)
+        private val _dataVersionFlow = MutableStateFlow(0L)
+        val dataVersionFlow: StateFlow<Long> = _dataVersionFlow.asStateFlow()
         private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+        internal fun bumpDataVersion(): Long {
+            val next = dataVersion.incrementAndGet()
+            _dataVersionFlow.value = next
+            return next
+        }
+
+        internal fun safeLogE(tag: String, message: String, error: Throwable? = null) {
+            runCatching {
+                if (error != null) Log.e(tag, message, error) else Log.e(tag, message)
+            }
+        }
+
+        fun buildCreateWatchProgressTableSql(tableName: String = "watch_progress"): String =
+            """
+            CREATE TABLE $tableName (
+                content_id TEXT PRIMARY KEY,
+                media_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                subtitle TEXT NOT NULL,
+                backdrop_url TEXT NOT NULL,
+                stream_url TEXT NOT NULL,
+                external_deep_link TEXT NOT NULL DEFAULT '',
+                position_ms INTEGER NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                logo_url TEXT NOT NULL DEFAULT '',
+                stream_label TEXT NOT NULL DEFAULT '',
+                completed INTEGER NOT NULL DEFAULT 0,
+                hidden_from_continue INTEGER NOT NULL DEFAULT 0,
+                source_manifest_url TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+
+        fun needsLegacyDeepLinkRebuild(columns: Set<String>): Boolean =
+            columns.any { it.equals("stremio_deep_link", ignoreCase = true) }
+
+        /**
+         * Generates the atomic SQLite migration statements that drop the legacy NOT NULL
+         * `stremio_deep_link` column while preserving all rows and migrating any link value into
+         * `external_deep_link`. Returns an empty list if the table is already clean.
+         */
+        fun buildLegacyDeepLinkMigrationSqlStatements(existingColumns: Set<String>): List<String> {
+            if (!needsLegacyDeepLinkRebuild(existingColumns)) return emptyList()
+            val normalized = existingColumns.map { it.lowercase() }.toSet()
+            val hasExternal = "external_deep_link" in normalized
+            val externalLinkExpr = if (hasExternal) {
+                "COALESCE(NULLIF(external_deep_link, ''), stremio_deep_link, '')"
+            } else {
+                "COALESCE(stremio_deep_link, '')"
+            }
+            val logoExpr = if ("logo_url" in normalized) "COALESCE(logo_url, '')" else "''"
+            val streamLabelExpr = if ("stream_label" in normalized) "COALESCE(stream_label, '')" else "''"
+            val completedExpr = if ("completed" in normalized) "COALESCE(completed, 0)" else "0"
+            val hiddenExpr = if ("hidden_from_continue" in normalized) "COALESCE(hidden_from_continue, 0)" else "0"
+            val manifestExpr = if ("source_manifest_url" in normalized) "COALESCE(source_manifest_url, '')" else "''"
+
+            val copySql = """
+                INSERT OR REPLACE INTO watch_progress_new (
+                    content_id, media_type, title, subtitle, backdrop_url, stream_url,
+                    external_deep_link, position_ms, duration_ms, updated_at,
+                    logo_url, stream_label, completed, hidden_from_continue, source_manifest_url
+                )
+                SELECT
+                    content_id, media_type, title, subtitle, backdrop_url, stream_url,
+                    $externalLinkExpr, position_ms, duration_ms, updated_at,
+                    $logoExpr, $streamLabelExpr, $completedExpr, $hiddenExpr, $manifestExpr
+                FROM watch_progress
+            """.trimIndent()
+
+            return listOf(
+                "DROP TABLE IF EXISTS watch_progress_new",
+                buildCreateWatchProgressTableSql("watch_progress_new"),
+                copySql,
+                "DROP TABLE watch_progress",
+                "ALTER TABLE watch_progress_new RENAME TO watch_progress"
+            )
+        }
+
+        fun buildRecentContinueWhereClause(limit: Int = 12): String =
+            "WHERE completed = 0 AND hidden_from_continue = 0 " +
+                "AND position_ms >= $MIN_CONTINUE_POSITION_MS " +
+                "ORDER BY updated_at DESC LIMIT $limit"
+
+        /**
+         * Guards post-upsert side effects (removing from Watch Later & bumping [dataVersion]) so
+         * a silent SQLite write failure (`rowId == -1L`) never mutates library state or caches.
+         */
+        fun handleUpsertRowId(
+            rowId: Long,
+            contentId: String,
+            onSuccess: () -> Unit
+        ): Boolean {
+            if (rowId == -1L) {
+                safeLogE(TAG, "Falha ao gravar watch_progress (rowId=-1) para contentId=$contentId")
+                return false
+            }
+            onSuccess()
+            return true
+        }
 
         fun getInstance(context: Context): WatchProgressDatabase {
             instance?.let { return it }
@@ -571,6 +684,9 @@ class WatchProgressDatabase(context: Context) :
             val appCtx = context.applicationContext
             ioScope.launch {
                 runCatching { getInstance(appCtx).upsert(item) }
+                    .onFailure { err ->
+                        safeLogE(TAG, "Falha em saveAsync para contentId=${item.contentId}", err)
+                    }
             }
         }
 

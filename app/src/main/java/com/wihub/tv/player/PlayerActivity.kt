@@ -109,7 +109,13 @@ class PlayerActivity : WiHubBaseActivity() {
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val addonClient = AddonCatalogClient()
+    private val transitionGuard = EpisodeTransitionGuard()
+    private var activePlaybackSessionToken: Long = 0L
+    private var vodFetchJob: Job? = null
     private var streamResolveJob: Job? = null
+    private var creditsFetchJob: Job? = null
+    private var subtitlesFetchJob: Job? = null
+    private var activeCreditsStartMs: Long? = null
     private var currentSourceRetryCount: Int = 0
     private var currentSourceSeekRetried: Boolean = false
     private var currentVodActiveUrl: String = ""
@@ -206,7 +212,8 @@ class PlayerActivity : WiHubBaseActivity() {
     private var externalSubtitles: List<ExternalSubtitle> = emptyList()
     private var selectedExternalSubtitle: ExternalSubtitle? = null
     private var camWarningAccepted: Boolean = false
-    private var hasRevealedVideo: Boolean = false
+    private val hasRevealedVideo: Boolean
+        get() = transitionGuard.hasRevealedVideo
     private var pulseAnimator: AnimatorSet? = null
 
     private var isTimelineScrubbing: Boolean = false
@@ -248,7 +255,7 @@ class PlayerActivity : WiHubBaseActivity() {
     }
 
     private val vodLoadTimeoutRunnable = Runnable {
-        if (isVodMode && !hasRevealedVideo && camAlertOverlay.visibility != View.VISIBLE) {
+        if (isVodMode && !hasRevealedVideo && camAlertOverlay.visibility != View.VISIBLE && vodStreams.isNotEmpty()) {
             tryNextVodSource("Tempo esgotado na fonte ${currentVodStreamIndex + 1}")
         }
     }
@@ -331,16 +338,28 @@ class PlayerActivity : WiHubBaseActivity() {
         } else {
             initPlayer()
             if (isVodMode) {
-                startVodSplashAndPlay(vodRequest!!)
+                val token = transitionGuard.onInitialLoadStarted()
+                startVodSplashAndPlay(vodRequest!!, token)
             } else {
                 playChannelAt(currentIndex)
             }
         }
     }
 
+    override fun onPause() {
+        if (isVodMode && hasRevealedVideo) saveVodProgress()
+        super.onPause()
+    }
+
     override fun onStop() {
+        vodFetchJob?.cancel()
+        vodFetchJob = null
         streamResolveJob?.cancel()
         streamResolveJob = null
+        creditsFetchJob?.cancel()
+        creditsFetchJob = null
+        subtitlesFetchJob?.cancel()
+        subtitlesFetchJob = null
         mainHandler.removeCallbacksAndMessages(null)
         stopLogoPulse()
         if (isVodMode && hasRevealedVideo) saveVodProgress()
@@ -630,7 +649,7 @@ class PlayerActivity : WiHubBaseActivity() {
         btnNextEpPlay = findViewById(R.id.btnNextEpPlay)
         btnNextEpDismiss = findViewById(R.id.btnNextEpDismiss)
         RoundedOutline.apply(nextEpThumb, 8f)
-        btnNextEpPlay.setOnClickListener { playNextEpisode() }
+        btnNextEpPlay.setOnClickListener { playNextEpisode(fromEnded = false) }
         btnNextEpDismiss.setOnClickListener { dismissNextEpisodeCard() }
 
         upNextOverlay = findViewById(R.id.upNextOverlay)
@@ -655,6 +674,8 @@ class PlayerActivity : WiHubBaseActivity() {
                 seekTo(0L)
                 playWhenReady = true
             }
+            mainHandler.removeCallbacks(vodProgressTicker)
+            mainHandler.postDelayed(vodProgressTicker, 4_000L)
             showOsd(focusButtons = false)
         }
         btnUpNextBack.setOnClickListener { finish() }
@@ -731,7 +752,7 @@ class PlayerActivity : WiHubBaseActivity() {
             camWarningAccepted = true
             camAlertOverlay.visibility = View.GONE
             showLoadingSplash()
-            playCurrentVodStream()
+            playCurrentVodStream(transitionGuard.sessionToken)
         }
 
         if (isVodMode) {
@@ -760,17 +781,20 @@ class PlayerActivity : WiHubBaseActivity() {
                     captureCurrentPositionForResume()
                     val nextIdx = (currentVodStreamIndex + 1) % vodStreams.size
                     currentVodStreamIndex = nextIdx
-                    hasRevealedVideo = false
+                    transitionGuard.onSourceSwitching()
                     showLoadingSplash()
                     loadingStatusLog.text = "Alternando para fonte ${nextIdx + 1}/${vodStreams.size} mantendo o tempo (${formatDuration(activeResumePositionMs)})..."
-                    playCurrentVodStream()
+                    playCurrentVodStream(transitionGuard.sessionToken)
                 }
             }
             btnRetryStream.setOnClickListener {
                 currentVodStreamIndex = 0
                 camWarningAccepted = false
                 vodStreams = emptyList()
-                vodRequest?.let { startVodSplashAndPlay(it) }
+                vodRequest?.let { req ->
+                    val token = transitionGuard.onInitialLoadStarted()
+                    startVodSplashAndPlay(req, token)
+                }
             }
             btnNextOnError.visibility = View.GONE
         } else {
@@ -898,7 +922,9 @@ class PlayerActivity : WiHubBaseActivity() {
         camAlertOverlay.visibility = View.GONE
         osdOverlay.visibility = View.GONE
         playerView.alpha = 1f
-        hasRevealedVideo = true
+        val handoffToken = transitionGuard.onInitialLoadStarted()
+        activePlaybackSessionToken = handoffToken
+        transitionGuard.onVideoRevealed(handoffToken)
 
         osdTitle.text = req.title
         osdSubtitle.text = req.subtitle
@@ -924,14 +950,19 @@ class PlayerActivity : WiHubBaseActivity() {
         activePlayerListener?.let { exo.removeListener(it) }
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
-                if (isVodMode && !hasRevealedVideo && pendingSeekMs == 0L) {
-                    revealVideoAfterLoad()
+                if (isVodMode && !hasRevealedVideo && pendingSeekMs == 0L &&
+                    transitionGuard.isCurrentSession(activePlaybackSessionToken)
+                ) {
+                    revealVideoAfterLoad(activePlaybackSessionToken)
                 }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (isVodMode) {
                     if (state == Player.STATE_READY) {
+                        if (!transitionGuard.isCurrentSession(activePlaybackSessionToken)) {
+                            return
+                        }
                         // Safe resume seek: ONLY seek AFTER stream headers/duration are ready,
                         // AND renew the load timeout so seeking to minute 35+ NEVER times out!
                         if (pendingSeekMs > 3_000L) {
@@ -955,7 +986,7 @@ class PlayerActivity : WiHubBaseActivity() {
                             if (srvKey.isNotEmpty()) SessionHolder.clearServerFailure(srvKey)
                         }
                         if (!hasRevealedVideo) {
-                            revealVideoAfterLoad()
+                            revealVideoAfterLoad(activePlaybackSessionToken)
                         }
                         spinner.visibility = View.GONE
                         errorOverlay.visibility = View.GONE
@@ -970,9 +1001,13 @@ class PlayerActivity : WiHubBaseActivity() {
                             btnTrailerWatchPersistent.visibility = View.VISIBLE
                             btnTrailerWatchPersistent.requestFocus()
                         } else {
-                            saveVodProgress()
+                            if (!transitionGuard.shouldHandlePlayerEnded()) {
+                                Log.d(TAG, "Ignorando STATE_ENDED durante transição/antes do reveal (token=${transitionGuard.sessionToken})")
+                                return
+                            }
+                            saveVodProgress(forceCompleted = true)
                             if (getNextEpisode() != null) {
-                                playNextEpisode()
+                                playNextEpisode(fromEnded = true)
                             } else {
                                 showUpNextRecommendations()
                             }
@@ -999,6 +1034,11 @@ class PlayerActivity : WiHubBaseActivity() {
                 Log.e(TAG, "PlaybackException mode=$modeTag idx=$activeIdx code=${error.errorCodeName}(${error.errorCode}) msg=${error.message}", error)
 
                 if (isVodMode) {
+                    if (transitionGuard.shouldIgnoreLateError(vodStreams.isEmpty())) {
+                        Log.w(TAG, "Ignorando onPlayerError tardio durante transição/resolução (${error.errorCodeName})")
+                        return
+                    }
+                    val errorSessionToken = transitionGuard.sessionToken
                     if (isTrailerMode && isHttpAuthError(error)) {
                         val failedUrl = vodStreams.getOrNull(currentVodStreamIndex)?.directHttpUrl.orEmpty()
                         TrailerCache.evictUrl(failedUrl)
@@ -1010,7 +1050,11 @@ class PlayerActivity : WiHubBaseActivity() {
                             // Transient hiccup during resume seek -> retry this SAME healthy source once!
                             currentSourceSeekRetried = true
                             loadingStatusLog.text = "Oscilação ao retomar tempo · tentando novamente..."
-                            mainHandler.postDelayed({ playCurrentVodStream() }, 900L)
+                            mainHandler.postDelayed({
+                                if (transitionGuard.isCurrentSession(errorSessionToken)) {
+                                    playCurrentVodStream(errorSessionToken)
+                                }
+                            }, 900L)
                             return
                         }
                         // Server genuinely rejected Range seek -> try next source preserving resume position,
@@ -1021,7 +1065,7 @@ class PlayerActivity : WiHubBaseActivity() {
                             activeResumePositionMs = 0L
                             pendingSeekMs = 0L
                             loadingStatusLog.text = "Este servidor não suporta retomar tempo · iniciando do começo..."
-                            playCurrentVodStream()
+                            playCurrentVodStream(errorSessionToken)
                         }
                         return
                     }
@@ -1032,7 +1076,7 @@ class PlayerActivity : WiHubBaseActivity() {
                         currentSourceRetriedRawUrl = true
                         Log.w(TAG, "Redirect finalUrl falhou (${error.errorCodeName}); tentando rawUrl direto")
                         captureCurrentPositionForResume()
-                        startVodMediaDirect(fallbackRaw, activeVodEffectiveMimeType, currentEffectiveVodHeaders())
+                        startVodMediaDirect(fallbackRaw, activeVodEffectiveMimeType, currentEffectiveVodHeaders(), errorSessionToken)
                         return
                     }
 
@@ -1045,7 +1089,7 @@ class PlayerActivity : WiHubBaseActivity() {
                         currentSourceRetriedAsHls = true
                         Log.w(TAG, "Container não reconhecido; retentando fonte como HLS")
                         captureCurrentPositionForResume()
-                        startVodMediaDirect(currentVodActiveUrl, MimeTypes.APPLICATION_M3U8, currentEffectiveVodHeaders())
+                        startVodMediaDirect(currentVodActiveUrl, MimeTypes.APPLICATION_M3U8, currentEffectiveVodHeaders(), errorSessionToken)
                         return
                     }
 
@@ -1059,7 +1103,11 @@ class PlayerActivity : WiHubBaseActivity() {
                         captureCurrentPositionForResume()
                         loadingStatusLog.text = "Fonte ${currentVodStreamIndex + 1} oscilou · reconectando..."
                         mainHandler.removeCallbacks(vodLoadTimeoutRunnable)
-                        mainHandler.postDelayed({ playCurrentVodStream() }, 1_200L)
+                        mainHandler.postDelayed({
+                            if (transitionGuard.isCurrentSession(errorSessionToken)) {
+                                playCurrentVodStream(errorSessionToken)
+                            }
+                        }, 1_200L)
                         return
                     }
 
@@ -1189,8 +1237,19 @@ class PlayerActivity : WiHubBaseActivity() {
         player = null
     }
 
-    private fun startVodSplashAndPlay(req: VodPlayRequest) {
-        hasRevealedVideo = false
+    private fun startVodSplashAndPlay(req: VodPlayRequest, sessionToken: Long) {
+        if (!transitionGuard.isCurrentSession(sessionToken)) return
+        vodFetchJob?.cancel()
+        vodFetchJob = null
+        streamResolveJob?.cancel()
+        streamResolveJob = null
+        subtitlesFetchJob?.cancel()
+        subtitlesFetchJob = null
+        creditsFetchJob?.cancel()
+        creditsFetchJob = null
+        activeCreditsStartMs = null
+        activePlaybackSessionToken = 0L
+
         errorOverlay.visibility = View.GONE
         camAlertOverlay.visibility = View.GONE
         osdOverlay.visibility = View.GONE
@@ -1225,20 +1284,26 @@ class PlayerActivity : WiHubBaseActivity() {
             btnOsdAudioSubs.visibility = View.GONE
             btnTrailerWatchPersistent.visibility = View.VISIBLE
             currentVodStreamIndex = 0
-            playCurrentVodStream()
+            playCurrentVodStream(sessionToken)
             return
         }
 
+        // Fetch credits start timestamp in parallel (best-effort, non-blocking)
+        startCreditsFetch(req, sessionToken)
+
         // Fetch external PT-BR subtitles in background (non-blocking)
-        uiScope.launch {
-            externalSubtitles = addonClient.fetchExternalSubtitles(req.mediaType, req.contentId)
+        subtitlesFetchJob = uiScope.launch {
+            val subs = addonClient.fetchExternalSubtitles(req.mediaType, req.contentId)
+            if (transitionGuard.isCurrentSession(sessionToken)) {
+                externalSubtitles = subs
+            }
         }
 
         // If resumed from Continue Watching or opened directly from an episode card without preloaded streams,
         // resolve ALL fresh HTTP sources first and rank the last-used server/profile first!
         if (vodStreams.isEmpty() || (!req.streamsPreloaded && vodStreams.size <= 1)) {
             loadingStatusLog.text = "Carregando fontes disponíveis..."
-            uiScope.launch {
+            vodFetchJob = uiScope.launch {
                 val baseId = req.contentId.substringBefore(":")
                 val effectiveSourceManifest = req.sourceManifestUrl.ifBlank {
                     CatalogCacheManager.getCachedMeta(req.mediaType, baseId)?.sourceManifestUrl.orEmpty()
@@ -1251,6 +1316,7 @@ class PlayerActivity : WiHubBaseActivity() {
                         baseId,
                         effectiveSourceManifest.ifBlank { AddonCatalogClient.FENIXFLIX_MANIFEST }
                     )
+                    if (!transitionGuard.isCurrentSession(sessionToken)) return@launch
                     if (meta != null) {
                         val foundLogo = meta.summary.logoUrl
                         if (needLogo && foundLogo.isNotBlank()) {
@@ -1264,12 +1330,14 @@ class PlayerActivity : WiHubBaseActivity() {
                     }
                 }
                 val addons = withContext(Dispatchers.IO) { configStore.load().addons }
+                if (!transitionGuard.isCurrentSession(sessionToken)) return@launch
                 val fetched = addonClient.fetchStreamsFromAddons(
                     addons = addons,
                     type = req.mediaType,
                     mediaId = req.contentId,
                     preferredSourceManifestUrl = effectiveSourceManifest
                 )
+                if (!transitionGuard.isCurrentSession(sessionToken)) return@launch
                 val caps = deviceCaps ?: DeviceCodecCapabilities.inspect(applicationContext).also { deviceCaps = it }
                 val prioritized = ResolvedStream.prioritizeStreams(
                     streams = fetched,
@@ -1297,10 +1365,22 @@ class PlayerActivity : WiHubBaseActivity() {
                 }
                 currentVodStreamIndex = 0
                 btnOsdSwitchSource.visibility = if (vodStreams.size > 1) View.VISIBLE else View.GONE
-                startPlaybackOrCamAlert()
+                startPlaybackOrCamAlert(sessionToken)
             }
         } else {
-            startPlaybackOrCamAlert()
+            startPlaybackOrCamAlert(sessionToken)
+        }
+    }
+
+    private fun startCreditsFetch(req: VodPlayRequest, sessionToken: Long) {
+        creditsFetchJob?.cancel()
+        activeCreditsStartMs = null
+        if (req.isTrailer) return
+        creditsFetchJob = uiScope.launch {
+            val startMs = CreditsSegmentsClient.fetchCreditsStartMs(req.mediaType, req.contentId)
+            if (transitionGuard.isCurrentSession(sessionToken)) {
+                activeCreditsStartMs = startMs
+            }
         }
     }
 
@@ -1323,23 +1403,25 @@ class PlayerActivity : WiHubBaseActivity() {
         }
     }
 
-    private fun startPlaybackOrCamAlert() {
+    private fun startPlaybackOrCamAlert(sessionToken: Long = transitionGuard.sessionToken) {
+        if (!transitionGuard.isCurrentSession(sessionToken)) return
         val current = vodStreams.getOrNull(currentVodStreamIndex)
         if (current == null) {
-            showAllSourcesFailed()
+            showAllSourcesFailed(sessionToken)
             return
         }
         val onlyCamRemaining = vodStreams.drop(currentVodStreamIndex).all { it.isCam }
         if (!camWarningAccepted && current.isCam && onlyCamRemaining) {
             mainHandler.removeCallbacks(vodLoadTimeoutRunnable)
             stopLogoPulse()
+            transitionGuard.onTransitionFailedOrPrompted(sessionToken)
             loadingQualityInfo.text = extractQualityAndAudio(current.title)
             loadingStatusLog.text = "Somente gravações de cinema (CAM) encontradas."
             showPlayerModalWithBlur(camAlertOverlay, R.id.camAlertCard, btnCamContinue)
             return
         }
         loadingStatusLog.text = "Conectando à fonte ${currentVodStreamIndex + 1}/${vodStreams.size}..."
-        playCurrentVodStream()
+        playCurrentVodStream(sessionToken)
     }
 
     private data class ProbedStream(
@@ -1448,8 +1530,11 @@ class PlayerActivity : WiHubBaseActivity() {
     private fun startVodMediaDirect(
         url: String,
         mimeType: String?,
-        extraHeaders: Map<String, String>
+        extraHeaders: Map<String, String>,
+        sessionToken: Long = transitionGuard.sessionToken
     ) {
+        if (!transitionGuard.isCurrentSession(sessionToken)) return
+        activePlaybackSessionToken = sessionToken
         currentVodActiveUrl = url
         activeVodEffectiveMimeType = mimeType
         val streamLabel = vodStreams.getOrNull(currentVodStreamIndex)?.title?.take(60).orEmpty()
@@ -1493,7 +1578,8 @@ class PlayerActivity : WiHubBaseActivity() {
         }
     }
 
-    private fun playCurrentVodStream() {
+    private fun playCurrentVodStream(sessionToken: Long = transitionGuard.sessionToken) {
+        if (!transitionGuard.isCurrentSession(sessionToken)) return
         val stream = vodStreams.getOrNull(currentVodStreamIndex) ?: return
         val url = stream.directHttpUrl ?: return
         val expectedIdx = currentVodStreamIndex
@@ -1528,7 +1614,9 @@ class PlayerActivity : WiHubBaseActivity() {
             } else {
                 probePlayableStream(url, extraHdrs)
             }
-            if (expectedIdx != currentVodStreamIndex) return@launch
+            if (!transitionGuard.isCurrentSession(sessionToken) || expectedIdx != currentVodStreamIndex) {
+                return@launch
+            }
             if (probed.failureReason != null) {
                 if (probed.hardMirrorFailure) {
                     val srvKey = ResolvedStream.extractServerKey(stream.title)
@@ -1540,11 +1628,12 @@ class PlayerActivity : WiHubBaseActivity() {
                 return@launch
             }
             currentSourceFallbackRawUrl = probed.fallbackRawUrl
-            startVodMediaDirect(probed.playUrl, probed.mimeType, extraHdrs)
+            startVodMediaDirect(probed.playUrl, probed.mimeType, extraHdrs, sessionToken)
         }
     }
 
     private fun tryNextVodSource(reason: String, skipIncompatible4k: Boolean = false) {
+        val sessionToken = transitionGuard.sessionToken
         mainHandler.removeCallbacks(vodLoadTimeoutRunnable)
         streamResolveJob?.cancel()
         currentSourceRetryCount = 0
@@ -1570,13 +1659,14 @@ class PlayerActivity : WiHubBaseActivity() {
             val nextStream = vodStreams[nextIndex]
             val nextLabel = extractQualityAndAudio(nextStream.title)
             if (hasRevealedVideo) {
-                hasRevealedVideo = false
+                transitionGuard.onSourceSwitching()
                 showLoadingSplash()
             }
             // If all remaining streams are CAM and user hasn't accepted CAM yet, alert before playing
             val onlyCamLeft = vodStreams.drop(nextIndex).all { it.isCam }
             if (!camWarningAccepted && nextStream.isCam && onlyCamLeft) {
                 stopLogoPulse()
+                transitionGuard.onTransitionFailedOrPrompted(sessionToken)
                 loadingQualityInfo.text = nextLabel
                 loadingStatusLog.text = "$reason · Apenas versão CAM restante."
                 showPlayerModalWithBlur(camAlertOverlay, R.id.camAlertCard, btnCamContinue)
@@ -1584,13 +1674,14 @@ class PlayerActivity : WiHubBaseActivity() {
             }
             loadingQualityInfo.text = nextLabel
             loadingStatusLog.text = "$reason · Trocando automaticamente para fonte ${nextIndex + 1}/${vodStreams.size} ($nextLabel)..."
-            playCurrentVodStream()
+            playCurrentVodStream(sessionToken)
         } else {
-            showAllSourcesFailed()
+            showAllSourcesFailed(sessionToken)
         }
     }
 
-    private fun showAllSourcesFailed() {
+    private fun showAllSourcesFailed(sessionToken: Long = transitionGuard.sessionToken) {
+        transitionGuard.onTransitionFailedOrPrompted(sessionToken)
         stopLogoPulse()
         loadingStatusLog.text = "Todas as ${vodStreams.size} fontes falharam."
         errorDetail.text = "Nenhuma das ${vodStreams.size} fontes disponíveis para ${vodRequest?.title.orEmpty()} respondeu agora."
@@ -1803,10 +1894,10 @@ class PlayerActivity : WiHubBaseActivity() {
         currentVodStreamIndex = 0
         currentSourceRetryCount = 0
         currentSourceSeekRetried = false
-        hasRevealedVideo = false
+        transitionGuard.onSourceSwitching()
         showLoadingSplash()
         loadingStatusLog.text = "Alterando para ${profile.labelPt} em ${formatDuration(activeResumePositionMs)} (fonte 1/${vodStreams.size})..."
-        playCurrentVodStream()
+        playCurrentVodStream(transitionGuard.sessionToken)
     }
 
     private fun applyExternalSubtitle(sub: ExternalSubtitle) {
@@ -1817,10 +1908,10 @@ class PlayerActivity : WiHubBaseActivity() {
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .build()
         }
-        hasRevealedVideo = false
+        transitionGuard.onSourceSwitching()
         showLoadingSplash()
         loadingStatusLog.text = "Carregando legenda ${sub.label} em ${formatDuration(activeResumePositionMs)}..."
-        playCurrentVodStream()
+        playCurrentVodStream(transitionGuard.sessionToken)
     }
 
     private fun friendlyLangLabel(langCode: String?, rawLabel: String?, index: Int): String {
@@ -1837,14 +1928,19 @@ class PlayerActivity : WiHubBaseActivity() {
         }
     }
 
-    private fun revealVideoAfterLoad() {
-        if (hasRevealedVideo) return
-        hasRevealedVideo = true
+    private fun revealVideoAfterLoad(sessionToken: Long = activePlaybackSessionToken) {
+        if (!transitionGuard.isCurrentSession(sessionToken) || hasRevealedVideo) return
+        transitionGuard.onVideoRevealed(sessionToken)
         mainHandler.removeCallbacks(vodLoadTimeoutRunnable)
         stopLogoPulse()
         vodStreams.getOrNull(currentVodStreamIndex)?.let { active ->
             val srvKey = ResolvedStream.extractServerKey(active.title)
             if (srvKey.isNotEmpty()) SessionHolder.clearServerFailure(srvKey)
+        }
+
+        val req = vodRequest
+        if (req != null && !req.isTrailer && activeCreditsStartMs == null && creditsFetchJob?.isActive != true) {
+            startCreditsFetch(req, sessionToken)
         }
 
         playerView.animate().alpha(1f).setDuration(360L).start()
@@ -2047,18 +2143,19 @@ class PlayerActivity : WiHubBaseActivity() {
         val pos = exo.currentPosition
         if (dur <= 60_000L || pos <= 0L) return false
 
+        val promptWindowMs = PlaybackCreditsPolicy.resolveNextEpisodePromptMs(dur, activeCreditsStartMs)
         val remainingMs = (dur - pos).coerceAtLeast(0L)
-        if (remainingMs <= 25_000L && !nextEpisodeDismissed) {
+        if (remainingMs <= promptWindowMs && !nextEpisodeDismissed) {
             if (osdOverlay.visibility == View.VISIBLE) {
                 nextEpisodeCard.visibility = View.GONE
             } else {
                 showOrUpdateNextEpisodeCard(nextEp, remainingMs)
             }
             return true
-        } else if (nextEpisodeCard.visibility == View.VISIBLE && remainingMs > 27_000L) {
+        } else if (nextEpisodeCard.visibility == View.VISIBLE && remainingMs > promptWindowMs + 2_000L) {
             nextEpisodeCard.visibility = View.GONE
         }
-        return remainingMs <= 35_000L
+        return remainingMs <= promptWindowMs + 10_000L
     }
 
     private fun showOrUpdateNextEpisodeCard(nextEp: EpisodeItem, remainingMs: Long) {
@@ -2096,12 +2193,34 @@ class PlayerActivity : WiHubBaseActivity() {
         nextEpisodeCard.visibility = View.GONE
     }
 
-    private fun playNextEpisode() {
+    private fun playNextEpisode(fromEnded: Boolean = false) {
         val nextEp = getNextEpisode() ?: return
         val oldReq = vodRequest ?: return
+        val wasRevealed = hasRevealedVideo
+        val newToken = transitionGuard.tryBeginNextEpisode(fromEnded) ?: return
+        if (!fromEnded && wasRevealed) {
+            saveVodProgress(forceCompleted = true)
+        }
+
+        vodFetchJob?.cancel()
+        vodFetchJob = null
+        streamResolveJob?.cancel()
+        streamResolveJob = null
+        creditsFetchJob?.cancel()
+        creditsFetchJob = null
+        subtitlesFetchJob?.cancel()
+        subtitlesFetchJob = null
+        activeCreditsStartMs = null
         mainHandler.removeCallbacks(vodProgressTicker)
         mainHandler.removeCallbacks(vodLoadTimeoutRunnable)
         nextEpisodeCard.visibility = View.GONE
+
+        activePlaybackSessionToken = 0L
+        player?.apply {
+            playWhenReady = false
+            stop()
+            clearMediaItems()
+        }
 
         currentEpisodeIndex += 1
         activeResumePositionMs = 0L
@@ -2123,16 +2242,17 @@ class PlayerActivity : WiHubBaseActivity() {
             initialStreamIndex = 0,
             startPositionMs = 0L,
             seriesEpisodes = seriesEpisodes,
-            currentEpisodeIndex = currentEpisodeIndex
+            currentEpisodeIndex = currentEpisodeIndex,
+            streamsPreloaded = false
         )
         vodRequest = updatedReq
         SessionHolder.vodRequest = updatedReq
         vodStreams = emptyList()
         currentVodStreamIndex = 0
-        startVodSplashAndPlay(updatedReq)
+        startVodSplashAndPlay(updatedReq, newToken)
     }
 
-    private fun saveVodProgress() {
+    private fun saveVodProgress(forceCompleted: Boolean = false) {
         if (isTrailerMode) return
         val req = vodRequest ?: return
         val exo = player ?: return
@@ -2141,9 +2261,14 @@ class PlayerActivity : WiHubBaseActivity() {
         val activeLabel = activeStream?.title?.ifBlank { req.streamLabel } ?: req.streamLabel
         val pos = exo.currentPosition.coerceAtLeast(0L)
         val dur = exo.duration.coerceAtLeast(0L)
-        // Ignore brief/accidental opens (< 30s) so clicking a title and backing out doesn't
-        // pollute Continue Watching / History or remove it prematurely from "Assistir depois".
-        if (pos < 30_000L && (dur <= 0L || (pos * 100L / dur) < 3L)) return
+        // Ignore brief/accidental opens (< 30s) unless explicitly completed (e.g. next-episode skip or STATE_ENDED)
+        if (!forceCompleted && pos < 30_000L && (dur <= 0L || (pos * 100L / dur) < 3L)) return
+        val completed = forceCompleted || PlaybackCreditsPolicy.isReachedCreditsOrCompleted(
+            mediaType = req.mediaType,
+            positionMs = pos,
+            durationMs = dur,
+            creditsStartMs = activeCreditsStartMs
+        )
         WatchProgressDatabase.saveAsync(
             applicationContext,
             WatchProgressItem(
@@ -2154,11 +2279,12 @@ class PlayerActivity : WiHubBaseActivity() {
                 backdropUrl = req.backdropUrl,
                 streamUrl = activeUrl,
                 externalDeepLink = "",
-                positionMs = pos,
+                positionMs = if (completed && dur > 0L) dur else pos,
                 durationMs = dur,
                 updatedAt = System.currentTimeMillis(),
                 logoUrl = activeLogoUrl,
                 streamLabel = activeLabel,
+                completed = completed,
                 sourceManifestUrl = req.sourceManifestUrl
             )
         )

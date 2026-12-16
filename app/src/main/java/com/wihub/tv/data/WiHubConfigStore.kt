@@ -36,6 +36,7 @@ data class WiHubConfig(
     val wallpaperId: String = "auto", // "auto", built-in WallpaperCatalog id, or "custom"
     val uiScalePercent: Int = UiScalePreferences.DEFAULT_PERCENT,
     val hiddenPackages: List<String> = DEFAULT_HIDDEN_PACKAGES,
+    val userHiddenApps: List<String> = emptyList(),
     val appOrder: List<String> = emptyList(),
     val playlists: List<PlaylistConfig> = DEFAULT_PLAYLISTS,
     val addons: List<AddonConfig> = DEFAULT_ADDONS,
@@ -54,6 +55,7 @@ data class WiHubConfig(
         obj.put("wallpaperId", wallpaperId)
         obj.put("uiScalePercent", uiScalePercent.coerceIn(UiScalePreferences.MIN_PERCENT, UiScalePreferences.MAX_PERCENT))
         obj.put("hiddenPackages", JSONArray(hiddenPackages))
+        obj.put("userHiddenApps", JSONArray(userHiddenApps))
         obj.put("appOrder", JSONArray(appOrder))
         obj.put("fenixMigrated", fenixMigrated)
         obj.put("sourcesMigrationVersion", sourcesMigrationVersion)
@@ -200,6 +202,12 @@ data class WiHubConfig(
                     arr.optString(i).takeIf { it.isNotBlank() }?.let { hidden.add(it) }
                 }
             }
+            val userHiddenApps = mutableListOf<String>()
+            obj.optJSONArray("userHiddenApps")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { userHiddenApps.add(it) }
+                }
+            }
             val appOrder = mutableListOf<String>()
             obj.optJSONArray("appOrder")?.let { arr ->
                 for (i in 0 until arr.length()) {
@@ -336,6 +344,7 @@ data class WiHubConfig(
                 wallpaperId = migratedWall,
                 uiScalePercent = scalePct,
                 hiddenPackages = if (obj.has("hiddenPackages")) hidden else DEFAULT_HIDDEN_PACKAGES,
+                userHiddenApps = userHiddenApps.distinct(),
                 appOrder = appOrder,
                 playlists = resolvedPlaylists,
                 addons = resolvedAddons,
@@ -344,6 +353,55 @@ data class WiHubConfig(
                 fenixMigrated = true,
                 sourcesMigrationVersion = CURRENT_SOURCES_VERSION
             )
+        }
+
+        /**
+         * Merges a newly reordered list of visible apps into [previousOrder] while preserving
+         * the exact slot positions of packages currently in [hiddenSet].
+         */
+        fun mergeAppOrderPreservingHidden(
+            previousOrder: List<String>,
+            newVisibleOrder: List<String>,
+            hiddenSet: Set<String>
+        ): List<String> {
+            val cleanVisible = LinkedHashSet<String>()
+            newVisibleOrder.forEach { pkg ->
+                val trimmed = pkg.trim()
+                if (trimmed.isNotEmpty() && trimmed !in hiddenSet) {
+                    cleanVisible.add(trimmed)
+                }
+            }
+            val visibleIter = cleanVisible.iterator()
+            val result = ArrayList<String>(previousOrder.size + cleanVisible.size)
+            val seen = HashSet<String>()
+
+            for (rawPkg in previousOrder) {
+                val pkg = rawPkg.trim()
+                if (pkg.isEmpty() || pkg in seen) continue
+                if (pkg in hiddenSet) {
+                    result.add(pkg)
+                    seen.add(pkg)
+                } else {
+                    while (visibleIter.hasNext()) {
+                        val nextVisible = visibleIter.next()
+                        if (nextVisible !in seen) {
+                            result.add(nextVisible)
+                            seen.add(nextVisible)
+                            break
+                        }
+                    }
+                }
+            }
+
+            while (visibleIter.hasNext()) {
+                val remaining = visibleIter.next()
+                if (remaining !in seen) {
+                    result.add(remaining)
+                    seen.add(remaining)
+                }
+            }
+
+            return result
         }
     }
 }
@@ -424,5 +482,17 @@ class WiHubConfigStore(private val context: Context) {
         val tmp = File(context.filesDir, "custom_wallpaper.tmp")
         tmp.writeBytes(bytes)
         tmp.renameTo(customWallpaperFile)
+    }
+
+    companion object {
+        fun mergeAppOrderPreservingHidden(
+            previousOrder: List<String>,
+            newVisibleOrder: List<String>,
+            hiddenSet: Set<String>
+        ): List<String> = WiHubConfig.mergeAppOrderPreservingHidden(
+            previousOrder = previousOrder,
+            newVisibleOrder = newVisibleOrder,
+            hiddenSet = hiddenSet
+        )
     }
 }

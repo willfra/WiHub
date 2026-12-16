@@ -1,6 +1,7 @@
 package com.wihub.tv.ui
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -8,6 +9,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.widget.TextViewCompat
 import com.wihub.tv.R
 import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.data.WatchProgressDatabase
@@ -16,15 +18,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+data class CustomActionOption(
+    val label: String,
+    val iconRes: Int,
+    val tintColor: Int? = null,
+    val onClick: () -> Unit
+)
+
 /**
  * Reusable global Acrylic Popover for long-pressing any Movie/Series poster
- * (Favoritar / Assistir depois / Mais informações) or Continue Watching card
- * (Retirar de Continuar assistindo / Mais informações).
+ * (Favoritar / Assistir depois / Mais informações), Continue Watching card
+ * (Retirar de Continuar assistindo / Mais informações), or custom contextual menus.
  */
 class MediaActionsOverlay(
     private val activity: Activity,
     private val hostRoot: FrameLayout,
-    private val watchDb: WatchProgressDatabase,
+    private val watchDb: WatchProgressDatabase? = null,
     private val onLibraryChanged: () -> Unit = {}
 ) {
     private val container: View = LayoutInflater.from(activity)
@@ -58,8 +67,10 @@ class MediaActionsOverlay(
     }
 
     fun showForMedia(item: MediaItemSummary, anchor: View) {
+        val db = watchDb ?: WatchProgressDatabase.getInstance(activity)
         anchorView = anchor
         titleView.text = item.name
+        resetOptionTints()
 
         val isFav = WatchProgressDatabase.isFavoriteCached(item.id)
         val isLater = WatchProgressDatabase.isWatchLaterCached(item.id)
@@ -74,7 +85,7 @@ class MediaActionsOverlay(
             0, 0, 0
         )
         opt1.setOnClickListener {
-            val added = watchDb.toggleLibraryCached(WatchProgressDatabase.LIST_FAVORITE, item)
+            val added = db.toggleLibraryCached(WatchProgressDatabase.LIST_FAVORITE, item)
             Toast.makeText(
                 activity,
                 if (added) "${item.name} adicionado aos Favoritos" else "${item.name} removido dos Favoritos",
@@ -100,7 +111,7 @@ class MediaActionsOverlay(
             0, 0, 0
         )
         opt2.setOnClickListener {
-            val added = watchDb.toggleLibraryCached(WatchProgressDatabase.LIST_WATCH_LATER, item)
+            val added = db.toggleLibraryCached(WatchProgressDatabase.LIST_WATCH_LATER, item)
             Toast.makeText(
                 activity,
                 when {
@@ -134,8 +145,10 @@ class MediaActionsOverlay(
         deleteFromHistory: Boolean = false,
         onRemoved: () -> Unit
     ) {
+        val db = watchDb ?: WatchProgressDatabase.getInstance(activity)
         anchorView = anchor
         titleView.text = item.title
+        resetOptionTints()
 
         opt1.visibility = View.VISIBLE
         opt1.text = removeLabel
@@ -144,9 +157,9 @@ class MediaActionsOverlay(
         opt1.setOnClickListener {
             WatchProgressDatabase.ioScope.launch {
                 if (deleteFromHistory) {
-                    watchDb.remove(item.contentId)
+                    db.remove(item.contentId)
                 } else {
-                    watchDb.hideFromContinueWatching(item.contentId)
+                    db.hideFromContinueWatching(item.contentId)
                 }
                 withContext(Dispatchers.Main) {
                     if (!activity.isFinishing && !activity.isDestroyed) {
@@ -189,6 +202,7 @@ class MediaActionsOverlay(
     ) {
         anchorView = anchor
         titleView.text = title
+        resetOptionTints()
 
         if (canCyclePort) {
             opt1.visibility = View.VISIBLE
@@ -227,28 +241,78 @@ class MediaActionsOverlay(
 
         val visibleCount = listOf(opt1, opt2, opt3).count { it.visibility == View.VISIBLE }
         positionAndShow(anchor, estimatedHeightDp = 56f + visibleCount * 46f)
-        listOf(opt1, opt2, opt3).firstOrNull { it.visibility == View.VISIBLE }?.requestFocus()
     }
 
-    private fun positionAndShow(anchor: View, estimatedHeightDp: Float) {
+    /**
+     * Shows up to 3 custom actions in the standard Acrylic Popover anchored to [anchor]
+     * (or centered in [hostRoot] if [anchor] is null).
+     */
+    fun showCustomOptions(
+        title: String,
+        anchor: View?,
+        options: List<CustomActionOption>
+    ) {
+        if (options.isEmpty()) return
+        anchorView = anchor
+        titleView.text = title
+        val defaultIvory = ContextCompat.getColor(activity, R.color.brand_ivory)
+        val slots = listOf(opt1, opt2, opt3)
+        slots.forEachIndexed { index, slot ->
+            val opt = options.getOrNull(index)
+            if (opt == null) {
+                slot.visibility = View.GONE
+                slot.setOnClickListener(null)
+            } else {
+                slot.visibility = View.VISIBLE
+                slot.text = opt.label
+                slot.setTextColor(opt.tintColor ?: defaultIvory)
+                slot.setCompoundDrawablesRelativeWithIntrinsicBounds(opt.iconRes, 0, 0, 0)
+                TextViewCompat.setCompoundDrawableTintList(
+                    slot,
+                    opt.tintColor?.let { ColorStateList.valueOf(it) }
+                )
+                slot.setOnClickListener {
+                    dismiss(restoreFocus = true)
+                    opt.onClick()
+                }
+            }
+        }
+        val visibleCount = options.size.coerceAtMost(slots.size)
+        positionAndShow(anchor, estimatedHeightDp = 56f + visibleCount * 46f)
+    }
+
+    private fun resetOptionTints() {
+        listOf(opt1, opt2, opt3).forEach { slot ->
+            TextViewCompat.setCompoundDrawableTintList(slot, null)
+        }
+    }
+
+    private fun positionAndShow(anchor: View?, estimatedHeightDp: Float) {
         val density = activity.resources.displayMetrics.density
         val popW = (310f * density).toInt()
         val popH = (estimatedHeightDp * density).toInt()
         val margin = (24f * density).toInt()
 
-        val anchorLoc = IntArray(2)
-        anchor.getLocationInWindow(anchorLoc)
         val rootW = hostRoot.width.coerceAtLeast(popW + margin * 2)
         val rootH = hostRoot.height.coerceAtLeast(popH + margin * 2)
 
-        val desiredLeft = (anchorLoc[0] + anchor.width / 2 - popW / 2)
-            .coerceIn(margin, (rootW - popW - margin).coerceAtLeast(margin))
-        val aboveTop = anchorLoc[1] - popH - (12f * density).toInt()
-        val desiredTop = if (aboveTop >= margin) {
-            aboveTop
+        val desiredLeft: Int
+        val desiredTop: Int
+        if (anchor != null) {
+            val anchorLoc = IntArray(2)
+            anchor.getLocationInWindow(anchorLoc)
+            desiredLeft = (anchorLoc[0] + anchor.width / 2 - popW / 2)
+                .coerceIn(margin, (rootW - popW - margin).coerceAtLeast(margin))
+            val aboveTop = anchorLoc[1] - popH - (12f * density).toInt()
+            desiredTop = if (aboveTop >= margin) {
+                aboveTop
+            } else {
+                (anchorLoc[1] + anchor.height + (10f * density).toInt())
+                    .coerceIn(margin, (rootH - popH - margin).coerceAtLeast(margin))
+            }
         } else {
-            (anchorLoc[1] + anchor.height + (10f * density).toInt())
-                .coerceIn(margin, (rootH - popH - margin).coerceAtLeast(margin))
+            desiredLeft = ((rootW - popW) / 2).coerceAtLeast(margin)
+            desiredTop = ((rootH - popH) / 2).coerceAtLeast(margin)
         }
 
         val lp = popover.layoutParams as FrameLayout.LayoutParams
@@ -259,7 +323,7 @@ class MediaActionsOverlay(
         // Capture live blur BEFORE revealing container
         container.visibility = View.VISIBLE
         FocusAnimator.showPopoverElastic(popover, scrim, anchor)
-        opt1.requestFocus()
+        listOf(opt1, opt2, opt3).firstOrNull { it.visibility == View.VISIBLE }?.requestFocus()
     }
 
     fun dismiss(restoreFocus: Boolean = true): Boolean {

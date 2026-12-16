@@ -25,7 +25,7 @@ object UpcomingCatalogClient {
     private const val BROWSER_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private const val WINDOW_DAYS_AHEAD = 240L
-    private const val REQUEST_TIMEOUT_MS = 10_000L
+    private const val REQUEST_TIMEOUT_MS = 7_000L
 
     private val COMING_SOON_QUERY = """
         query(${'$'}type: ComingSoonType!, ${'$'}from: Date!, ${'$'}to: Date!) {

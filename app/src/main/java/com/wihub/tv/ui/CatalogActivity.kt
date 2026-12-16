@@ -5,9 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Parcelable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -17,10 +17,10 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
-import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnNextLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
@@ -44,7 +44,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 class CatalogActivity : WiHubBaseActivity() {
 
@@ -95,12 +94,24 @@ class CatalogActivity : WiHubBaseActivity() {
     private var sortMode: MediaSortMode = MediaSortMode.DEFAULT
     private var observeJob: Job? = null
     private var heroUpdateJob: Job? = null
+    private var heroImageJob: Job? = null
     private var currentHeroId: String = ""
+    private var lastLoadedHeroLogoUrl: String = ""
+    private var lastLoadedHeroBackdropUrl: String = ""
     private var initialContentFocusDone: Boolean = false
 
     private var isSidebarExpanded: Boolean = false
     private var sidebarWidthAnimator: ValueAnimator? = null
-    private var lastContentFocusView: View? = null
+    private val shelfScrollStates = HashMap<String, Parcelable>()
+    private var isVerticalFocusTransitioning: Boolean = false
+    private var verticalTransitionGeneration: Int = 0
+    private var lastContentFocusTarget: CatalogFocusTarget? = null
+
+    private sealed class CatalogFocusTarget {
+        data object CategoryButton : CatalogFocusTarget()
+        data object SortButton : CatalogFocusTarget()
+        data class ShelfItem(val shelfKey: String, val itemId: String) : CatalogFocusTarget()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -143,13 +154,16 @@ class CatalogActivity : WiHubBaseActivity() {
     }
 
     override fun onPause() {
+        cancelVerticalFocusTransition()
         inlineTrailers.releaseAll()
         super.onPause()
     }
 
     override fun onDestroy() {
+        cancelVerticalFocusTransition()
         inlineTrailers.releaseAll()
         sidebarWidthAnimator?.cancel()
+        heroImageJob?.cancel()
         heroUpdateJob?.cancel()
         observeJob?.cancel()
         uiScope.cancel()
@@ -191,7 +205,8 @@ class CatalogActivity : WiHubBaseActivity() {
                     when (event.keyCode) {
                         KeyEvent.KEYCODE_DPAD_UP -> return true // clamp at top bar
                         KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            val centerX = viewCenterX(focused)
+                            if (isVerticalFocusTransitioning) return true
+                            val centerX = TvFocusRows.viewCenterXInWindow(focused)
                             focusShelfAt(0, preferredCenterX = if (focused === btnCatalogSort) centerX else -1)
                             return true
                         }
@@ -206,7 +221,8 @@ class CatalogActivity : WiHubBaseActivity() {
                                 btnCatalogCategory.requestFocus()
                                 return true
                             }
-                            lastContentFocusView = focused
+                            cancelVerticalFocusTransition()
+                            lastContentFocusTarget = CatalogFocusTarget.CategoryButton
                             (if (mediaType == TYPE_SERIES) catSideSeries else catSideMovies).requestFocus()
                             return true
                         }
@@ -219,18 +235,26 @@ class CatalogActivity : WiHubBaseActivity() {
                 if (innerShelfRv != null && innerShelfRv !== catalogShelvesRecycler &&
                     isDescendantOf(innerShelfRv, catalogShelvesRecycler)
                 ) {
-                    val cardHolder = innerShelfRv.findContainingViewHolder(focused)
-                    val cardPos = cardHolder?.bindingAdapterPosition ?: 0
-                    val cardCount = innerShelfRv.adapter?.itemCount ?: 0
+                    val cardPos = TvFocusRows.safeAdapterPosition(innerShelfRv, focused)
+                    val shelfIdx = TvFocusRows.safeAdapterPosition(catalogShelvesRecycler, innerShelfRv)
+                    if (cardPos == RecyclerView.NO_POSITION || shelfIdx == RecyclerView.NO_POSITION) {
+                        return when (event.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_LEFT,
+                            KeyEvent.KEYCODE_DPAD_RIGHT,
+                            KeyEvent.KEYCODE_DPAD_UP,
+                            KeyEvent.KEYCODE_DPAD_DOWN -> true
+                            else -> super.dispatchKeyEvent(event)
+                        }
+                    }
 
-                    val shelfHolder = catalogShelvesRecycler.findContainingViewHolder(innerShelfRv)
-                    val shelfIdx = shelfHolder?.bindingAdapterPosition ?: 0
+                    val cardCount = innerShelfRv.adapter?.itemCount ?: 0
                     val shelfCount = shelfAdapter.itemCount
 
                     when (event.keyCode) {
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
                             if (cardPos <= 0) {
-                                lastContentFocusView = focused
+                                cancelVerticalFocusTransition()
+                                captureShelfFocusTarget(innerShelfRv, focused)
                                 (if (mediaType == TYPE_SERIES) catSideSeries else catSideMovies).requestFocus()
                                 return true
                             }
@@ -242,7 +266,8 @@ class CatalogActivity : WiHubBaseActivity() {
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_UP -> {
-                            val centerX = viewCenterX(focused)
+                            if (isVerticalFocusTransitioning) return true
+                            val centerX = TvFocusRows.viewCenterXInWindow(focused)
                             if (shelfIdx <= 0) {
                                 btnCatalogCategory.requestFocus()
                                 return true
@@ -251,7 +276,8 @@ class CatalogActivity : WiHubBaseActivity() {
                             return true
                         }
                         KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            val centerX = viewCenterX(focused)
+                            if (isVerticalFocusTransitioning) return true
+                            val centerX = TvFocusRows.viewCenterXInWindow(focused)
                             if (shelfIdx >= shelfCount - 1) {
                                 return true // clamp on bottom shelf
                             }
@@ -265,13 +291,20 @@ class CatalogActivity : WiHubBaseActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun viewCenterX(view: View): Int {
-        val r = Rect()
-        view.getGlobalVisibleRect(r)
-        return r.centerX()
+    private fun captureShelfFocusTarget(innerShelfRv: RecyclerView, focused: View) {
+        val shelfHolder = catalogShelvesRecycler.findContainingViewHolder(innerShelfRv)
+            as? CatalogShelfAdapter.Holder
+        val cardHolder = innerShelfRv.findContainingViewHolder(focused)
+            as? PosterCatalogAdapter.Holder
+        val shelfKey = shelfHolder?.boundShelfKey
+        val itemId = cardHolder?.boundItem?.id
+        if (shelfKey != null && itemId != null) {
+            lastContentFocusTarget = CatalogFocusTarget.ShelfItem(shelfKey, itemId)
+        }
     }
 
     private fun openCategoryOverlay() {
+        cancelVerticalFocusTransition()
         inlineTrailers.cancelAllPreviews(immediate = true)
         val labelType = if (mediaType == TYPE_SERIES) "Séries" else "Filmes"
         catalogCategoryModalTitle.text = "$labelType · Categorias"
@@ -315,48 +348,153 @@ class CatalogActivity : WiHubBaseActivity() {
         }
     }
 
-    private fun focusShelfAt(targetShelfIdx: Int, preferredCenterX: Int) {
-        if (targetShelfIdx !in 0 until shelfAdapter.itemCount) return
-        (catalogShelvesRecycler.layoutManager as? LinearLayoutManager)
-            ?.scrollToPositionWithOffset(targetShelfIdx, 0)
-        catalogShelvesRecycler.post {
-            val vh = catalogShelvesRecycler.findViewHolderForAdapterPosition(targetShelfIdx)
-            if (vh != null) {
-                focusClosestCardInShelf(vh.itemView, preferredCenterX)
+    private fun cancelVerticalFocusTransition() {
+        verticalTransitionGeneration++
+        isVerticalFocusTransitioning = false
+    }
+
+    private fun focusShelfAt(
+        targetShelfIdx: Int,
+        preferredCenterX: Int,
+        preferredItemId: String? = null
+    ) {
+        if (targetShelfIdx !in 0 until shelfAdapter.itemCount) {
+            cancelVerticalFocusTransition()
+            return
+        }
+
+        val generation = ++verticalTransitionGeneration
+        val attachedHolder = catalogShelvesRecycler.findViewHolderForAdapterPosition(targetShelfIdx)
+            as? CatalogShelfAdapter.Holder
+        val attachedRv = attachedHolder?.recycler
+
+        // Se a prateleira alvo já está anexada e com filhos prontos, move o foco PRIMEIRO
+        // e só depois alinha o scroll vertical (evita reciclar a prateleira focada antes da troca).
+        if (attachedHolder != null && attachedHolder.itemView.isAttachedToWindow &&
+            attachedRv != null && attachedRv.childCount > 0
+        ) {
+            val targetCard = selectTargetCardInShelf(attachedRv, preferredCenterX, preferredItemId)
+            if (targetCard != null) {
+                isVerticalFocusTransitioning = false
+                targetCard.requestFocus()
+                (catalogShelvesRecycler.layoutManager as? LinearLayoutManager)
+                    ?.scrollToPositionWithOffset(targetShelfIdx, 0)
+                return
             }
+        }
+
+        // Prateleira fora da tela ou ainda sem layout: trava reentrada vertical, rola até ela
+        // mantendo a prateleira atual anexada e tenta focar via doOnNextLayout (até 3 tentativas).
+        isVerticalFocusTransitioning = true
+        catalogShelvesRecycler.scrollToPosition(targetShelfIdx)
+        scheduleShelfFocusRetry(
+            anchorView = catalogShelvesRecycler,
+            targetShelfIdx = targetShelfIdx,
+            preferredCenterX = preferredCenterX,
+            preferredItemId = preferredItemId,
+            generation = generation,
+            attemptsRemaining = MAX_SHELF_FOCUS_ATTEMPTS
+        )
+    }
+
+    private fun scheduleShelfFocusRetry(
+        anchorView: View,
+        targetShelfIdx: Int,
+        preferredCenterX: Int,
+        preferredItemId: String?,
+        generation: Int,
+        attemptsRemaining: Int
+    ) {
+        val attempt = {
+            if (generation == verticalTransitionGeneration && !isFinishing && !isDestroyed) {
+                if (targetShelfIdx !in 0 until shelfAdapter.itemCount) {
+                    isVerticalFocusTransitioning = false
+                } else {
+                    val vh = catalogShelvesRecycler.findViewHolderForAdapterPosition(targetShelfIdx)
+                        as? CatalogShelfAdapter.Holder
+                    val innerRv = vh?.recycler
+                    if (vh != null && vh.posterAdapter.itemCount == 0) {
+                        isVerticalFocusTransitioning = false
+                    } else {
+                        val targetCard = if (innerRv != null && innerRv.childCount > 0) {
+                            selectTargetCardInShelf(innerRv, preferredCenterX, preferredItemId)
+                        } else {
+                            null
+                        }
+                        if (targetCard != null) {
+                            targetCard.requestFocus()
+                            (catalogShelvesRecycler.layoutManager as? LinearLayoutManager)
+                                ?.scrollToPositionWithOffset(targetShelfIdx, 0)
+                            isVerticalFocusTransitioning = false
+                        } else if (attemptsRemaining > 1) {
+                            if (vh == null) {
+                                catalogShelvesRecycler.scrollToPosition(targetShelfIdx)
+                            }
+                            val nextAnchor: View = if (innerRv != null && innerRv.isAttachedToWindow) {
+                                innerRv
+                            } else {
+                                catalogShelvesRecycler
+                            }
+                            scheduleShelfFocusRetry(
+                                anchorView = nextAnchor,
+                                targetShelfIdx = targetShelfIdx,
+                                preferredCenterX = preferredCenterX,
+                                preferredItemId = preferredItemId,
+                                generation = generation,
+                                attemptsRemaining = attemptsRemaining - 1
+                            )
+                        } else {
+                            isVerticalFocusTransitioning = false
+                        }
+                    }
+                }
+            }
+        }
+
+        if (anchorView.isLayoutRequested) {
+            anchorView.doOnNextLayout { attempt() }
+        } else {
+            anchorView.post { attempt() }
         }
     }
 
-    private fun focusClosestCardInShelf(shelfRoot: View, preferredCenterX: Int) {
-        val rv = shelfRoot.findViewById<RecyclerView>(R.id.shelfRecycler) ?: return
-        if (rv.childCount == 0) {
-            rv.post { focusClosestCardInShelf(shelfRoot, preferredCenterX) }
-            return
-        }
-        if (preferredCenterX < 0) {
-            rv.getChildAt(0)?.requestFocus()
-            return
-        }
-        var bestChild: View? = null
-        var bestDist = Int.MAX_VALUE
-        val rect = Rect()
-        for (i in 0 until rv.childCount) {
-            val child = rv.getChildAt(i) ?: continue
-            if (!child.getGlobalVisibleRect(rect)) continue
-            val dist = abs(rect.centerX() - preferredCenterX)
-            if (dist < bestDist) {
-                bestDist = dist
-                bestChild = child
+    private fun selectTargetCardInShelf(
+        rv: RecyclerView,
+        preferredCenterX: Int,
+        preferredItemId: String?
+    ): View? {
+        if (!preferredItemId.isNullOrBlank()) {
+            for (i in 0 until rv.childCount) {
+                val child = rv.getChildAt(i) ?: continue
+                val holder = rv.getChildViewHolder(child) as? PosterCatalogAdapter.Holder ?: continue
+                if (holder.boundItem?.id == preferredItemId &&
+                    child.isAttachedToWindow && child.visibility == View.VISIBLE && child.hasFocusable()
+                ) {
+                    return child
+                }
             }
         }
-        (bestChild ?: rv.getChildAt(0))?.requestFocus()
+        return TvFocusRows.bestVisibleChildByX(rv, preferredCenterX)
     }
 
     private fun focusFirstAvailableCardOrRestore() {
-        val saved = lastContentFocusView
-        if (saved != null && saved.isAttachedToWindow && saved.isShown) {
-            saved.requestFocus()
-            return
+        when (val saved = lastContentFocusTarget) {
+            CatalogFocusTarget.CategoryButton -> {
+                btnCatalogCategory.requestFocus()
+                return
+            }
+            CatalogFocusTarget.SortButton -> {
+                btnCatalogSort.requestFocus()
+                return
+            }
+            is CatalogFocusTarget.ShelfItem -> {
+                val shelfIdx = shelfAdapter.indexOfShelfKey(saved.shelfKey)
+                if (shelfIdx >= 0) {
+                    focusShelfAt(shelfIdx, preferredCenterX = -1, preferredItemId = saved.itemId)
+                    return
+                }
+            }
+            null -> Unit
         }
         focusShelfAt(0, preferredCenterX = -1)
     }
@@ -430,6 +568,9 @@ class CatalogActivity : WiHubBaseActivity() {
         btnCatalogSort.setOnClickListener {
             sortMode = sortMode.next()
             btnCatalogSort.text = "Ordenar: ${sortMode.labelPt}"
+            shelfScrollStates.clear()
+            lastContentFocusTarget = null
+            cancelVerticalFocusTransition()
             applyGenreFilterAndSort(preserveFocus = false)
         }
 
@@ -437,6 +578,9 @@ class CatalogActivity : WiHubBaseActivity() {
             selectedGenreFilter = filterTitle
             categoryGridAdapter.setSelected(filterTitle)
             btnCatalogCategory.text = "Categoria: $filterTitle ▾"
+            shelfScrollStates.clear()
+            lastContentFocusTarget = null
+            cancelVerticalFocusTransition()
             applyGenreFilterAndSort(preserveFocus = false)
             closeCategoryOverlay(focusShelves = true)
         }
@@ -444,6 +588,8 @@ class CatalogActivity : WiHubBaseActivity() {
         catalogCategoryGrid.adapter = categoryGridAdapter
 
         shelfAdapter = CatalogShelfAdapter(
+            shelfScrollStates = shelfScrollStates,
+            shelfKeyProvider = { shelf -> buildShelfKey(shelf) },
             onItemClick = { item ->
                 inlineTrailers.releaseAll()
                 MediaDetailActivity.launch(this, item)
@@ -466,8 +612,9 @@ class CatalogActivity : WiHubBaseActivity() {
             onItemFocused = { item -> scheduleDynamicHeroUpdate(item) },
             onCardFocusChanged = { item, cardView, hasFocus ->
                 if (hasFocus) {
-                    if (!mediaActions.isVisible && catalogCategoryOverlay.visibility != View.VISIBLE) {
-                        findParentRecycler(cardView)?.let { rv ->
+                    findParentRecycler(cardView)?.let { rv ->
+                        captureShelfFocusTarget(rv, cardView)
+                        if (!mediaActions.isVisible && catalogCategoryOverlay.visibility != View.VISIBLE) {
                             inlineTrailers.onPosterCardFocused(cardView, rv, item)
                         }
                     }
@@ -481,6 +628,7 @@ class CatalogActivity : WiHubBaseActivity() {
             }
         )
         catalogShelvesRecycler.layoutManager = LinearLayoutManager(this)
+        catalogShelvesRecycler.itemAnimator = null
         catalogShelvesRecycler.adapter = shelfAdapter
     }
 
@@ -560,6 +708,8 @@ class CatalogActivity : WiHubBaseActivity() {
         }
     }
 
+    private fun buildShelfKey(shelf: CachedShelf): String = "$mediaType::${shelf.title}"
+
     /**
      * Binds Filmes or Séries INSTANTLY (0ms) from [CatalogCacheManager] memory/disk cache,
      * and seamlessly receives background updates without resetting user focus.
@@ -571,8 +721,14 @@ class CatalogActivity : WiHubBaseActivity() {
         sortMode = MediaSortMode.DEFAULT
         btnCatalogSort.text = "Ordenar: ${sortMode.labelPt}"
         currentHeroId = ""
+        lastLoadedHeroLogoUrl = ""
+        lastLoadedHeroBackdropUrl = ""
+        heroImageJob?.cancel()
+        heroUpdateJob?.cancel()
         initialContentFocusDone = false
-        lastContentFocusView = null
+        lastContentFocusTarget = null
+        shelfScrollStates.clear()
+        cancelVerticalFocusTransition()
 
         val isSeries = type == TYPE_SERIES
         catalogPageTitle.text = if (isSeries) "Séries" else "Filmes"
@@ -592,7 +748,7 @@ class CatalogActivity : WiHubBaseActivity() {
         } else {
             catalogEmptyText.text = if (isSeries) "Carregando séries em PT-BR..." else "Carregando filmes em PT-BR..."
             catalogEmptyText.visibility = View.VISIBLE
-            shelfAdapter.submit(emptyList())
+            shelfAdapter.submit(emptyList(), catalogShelvesRecycler, preserveFocus = false)
             CatalogCacheManager.triggerBackgroundRefresh(this, force = true)
         }
 
@@ -652,6 +808,7 @@ class CatalogActivity : WiHubBaseActivity() {
         if (item.id == currentHeroId && !immediate) return
         currentHeroId = item.id
         heroUpdateJob?.cancel()
+        heroImageJob?.cancel()
 
         val cached = CatalogCacheManager.getCachedMeta(item.type, item.id)
         val bestNow = if (cached != null && cached.sourceManifestUrl.contains("fenixflix", ignoreCase = true)) {
@@ -659,7 +816,7 @@ class CatalogActivity : WiHubBaseActivity() {
         } else {
             item
         }
-        renderHero(bestNow)
+        renderHero(bestNow, immediateImages = immediate)
 
         // Already translated PT-BR with description? Zero extra network call!
         if (bestNow.sourceManifestUrl.contains("fenixflix", ignoreCase = true) && bestNow.description.isNotBlank()) {
@@ -670,37 +827,34 @@ class CatalogActivity : WiHubBaseActivity() {
             if (!immediate) delay(200L)
             val enriched = CatalogCacheManager.enrichSingleItemPortuguese(item)
             if (currentHeroId == item.id) {
-                renderHero(enriched)
+                renderHero(enriched, immediateImages = true)
             }
         }
     }
 
-    private fun renderHero(hero: MediaItemSummary) {
-        catalogHeroTitle.text = hero.name
-        catalogHeroTitle.visibility = View.VISIBLE
-        catalogHeroLogo.visibility = View.GONE
+    private fun renderHero(hero: MediaItemSummary, immediateImages: Boolean = false) {
+        renderHeroText(hero)
+        heroImageJob?.cancel()
+        if (immediateImages) {
+            renderHeroImages(hero)
+        } else {
+            heroImageJob = uiScope.launch {
+                delay(HERO_IMAGE_DEBOUNCE_MS)
+                if (currentHeroId == hero.id) {
+                    renderHeroImages(hero)
+                }
+            }
+        }
+    }
 
-        val logoUrl = hero.logoUrl.ifBlank {
+    private fun renderHeroText(hero: MediaItemSummary) {
+        val expectedLogoUrl = hero.logoUrl.ifBlank {
             if (hero.id.startsWith("tt", ignoreCase = true)) "https://images.metahub.space/logo/medium/${hero.id}/img" else ""
         }
-        if (logoUrl.isNotBlank()) {
-            catalogHeroLogo.load(logoUrl) {
-                crossfade(false)
-                bitmapConfig(Bitmap.Config.ARGB_8888)
-                size(420, 100)
-                listener(
-                    onSuccess = { _, _ ->
-                        if (currentHeroId == hero.id) {
-                            catalogHeroLogo.visibility = View.VISIBLE
-                            catalogHeroTitle.visibility = View.GONE
-                        }
-                    },
-                    onError = { _, _ ->
-                        catalogHeroLogo.visibility = View.GONE
-                        catalogHeroTitle.visibility = View.VISIBLE
-                    }
-                )
-            }
+        catalogHeroTitle.text = hero.name
+        if (expectedLogoUrl.isBlank() || expectedLogoUrl != lastLoadedHeroLogoUrl) {
+            catalogHeroTitle.visibility = View.VISIBLE
+            catalogHeroLogo.visibility = View.GONE
         }
 
         val sb = SpannableStringBuilder()
@@ -738,15 +892,59 @@ class CatalogActivity : WiHubBaseActivity() {
                 "Disponível em HD/1080p Dublado e Legendado direto no WiHub."
             }
         }
+    }
+
+    private fun renderHeroImages(hero: MediaItemSummary) {
+        val logoUrl = hero.logoUrl.ifBlank {
+            if (hero.id.startsWith("tt", ignoreCase = true)) "https://images.metahub.space/logo/medium/${hero.id}/img" else ""
+        }
+        if (logoUrl.isNotBlank()) {
+            if (logoUrl != lastLoadedHeroLogoUrl || catalogHeroLogo.drawable == null) {
+                catalogHeroLogo.load(logoUrl) {
+                    crossfade(false)
+                    bitmapConfig(Bitmap.Config.ARGB_8888)
+                    size(420, 100)
+                    listener(
+                        onSuccess = { _, _ ->
+                            if (currentHeroId == hero.id) {
+                                lastLoadedHeroLogoUrl = logoUrl
+                                catalogHeroLogo.visibility = View.VISIBLE
+                                catalogHeroTitle.visibility = View.GONE
+                            }
+                        },
+                        onError = { _, _ ->
+                            if (currentHeroId == hero.id) {
+                                lastLoadedHeroLogoUrl = ""
+                                catalogHeroLogo.visibility = View.GONE
+                                catalogHeroTitle.visibility = View.VISIBLE
+                            }
+                        }
+                    )
+                }
+            } else {
+                catalogHeroLogo.visibility = View.VISIBLE
+                catalogHeroTitle.visibility = View.GONE
+            }
+        } else {
+            lastLoadedHeroLogoUrl = ""
+            catalogHeroLogo.dispose()
+            catalogHeroLogo.setImageDrawable(null)
+            catalogHeroLogo.visibility = View.GONE
+            catalogHeroTitle.visibility = View.VISIBLE
+        }
 
         val bg = ImageUrlOptimizer.optimizeBackdropUrl(hero.bestBackdrop())
         if (bg.isNotBlank()) {
-            catalogHeroBackdrop.load(bg) {
-                crossfade(false)
-                bitmapConfig(Bitmap.Config.RGB_565)
-                size(1120, 520)
+            if (bg != lastLoadedHeroBackdropUrl || catalogHeroBackdrop.drawable == null) {
+                lastLoadedHeroBackdropUrl = bg
+                catalogHeroBackdrop.load(bg) {
+                    crossfade(false)
+                    bitmapConfig(Bitmap.Config.RGB_565)
+                    size(1120, 520)
+                }
             }
         } else {
+            lastLoadedHeroBackdropUrl = ""
             catalogHeroBackdrop.dispose()
             catalogHeroBackdrop.setImageDrawable(null)
         }
@@ -803,6 +1001,8 @@ class CatalogActivity : WiHubBaseActivity() {
     }
 
     private class CatalogShelfAdapter(
+        private val shelfScrollStates: HashMap<String, Parcelable>,
+        private val shelfKeyProvider: (CachedShelf) -> String,
         private val onItemClick: (MediaItemSummary) -> Unit,
         private val onCardClick: (MediaItemSummary, View) -> Unit,
         private val onItemFocused: (MediaItemSummary) -> Unit,
@@ -814,12 +1014,58 @@ class CatalogActivity : WiHubBaseActivity() {
             setMaxRecycledViews(0, 32)
         }
         private var shelves: List<CachedShelf> = emptyList()
+        private var scrollStateGeneration: Int = 0
+
+        fun indexOfShelfKey(key: String): Int =
+            shelves.indexOfFirst { shelfKeyProvider(it) == key }
+
+        private fun createPosterAdapter(showRankBadges: Boolean): PosterCatalogAdapter =
+            PosterCatalogAdapter(
+                showRankBadges = showRankBadges,
+                onClick = onItemClick,
+                onFocused = onItemFocused,
+                onLongClick = onItemLongClick,
+                onCardClick = onCardClick,
+                onCardFocusChanged = onCardFocusChanged
+            )
+
+        private fun saveScrollStateForHolder(holder: Holder) {
+            if (holder.boundGeneration != scrollStateGeneration) return
+            val key = holder.boundShelfKey ?: return
+            val state = holder.recycler.layoutManager?.onSaveInstanceState() ?: return
+            shelfScrollStates[key] = state
+        }
+
+        private fun saveAttachedScrollStates(hostRecycler: RecyclerView?) {
+            if (hostRecycler == null) return
+            for (i in 0 until hostRecycler.childCount) {
+                val child = hostRecycler.getChildAt(i) ?: continue
+                val holder = hostRecycler.getChildViewHolder(child) as? Holder ?: continue
+                saveScrollStateForHolder(holder)
+            }
+        }
 
         fun submit(
             newShelves: List<CachedShelf>,
             hostRecycler: RecyclerView? = null,
             preserveFocus: Boolean = false
         ) {
+            if (preserveFocus) {
+                // Preserva o estado de scroll horizontal das prateleiras anexadas antes de atualizar em background.
+                saveAttachedScrollStates(hostRecycler)
+            } else {
+                // Troca de categoria, ordenação ou tipo: zera estado de scroll e invalida ViewHolders antigos.
+                scrollStateGeneration++
+                shelfScrollStates.clear()
+                if (hostRecycler != null) {
+                    for (i in 0 until hostRecycler.childCount) {
+                        val child = hostRecycler.getChildAt(i) ?: continue
+                        val holder = hostRecycler.getChildViewHolder(child) as? Holder ?: continue
+                        holder.boundShelfKey = null
+                    }
+                }
+            }
+
             val sameStructure = preserveFocus &&
                 shelves.size == newShelves.size &&
                 shelves.indices.all { shelves[it].title == newShelves[it].title }
@@ -828,8 +1074,10 @@ class CatalogActivity : WiHubBaseActivity() {
                 for (i in 0 until hostRecycler.childCount) {
                     val child = hostRecycler.getChildAt(i) ?: continue
                     val holder = hostRecycler.getChildViewHolder(child) as? Holder ?: continue
-                    val pos = holder.bindingAdapterPosition
+                    val pos = TvFocusRows.safeAdapterPosition(hostRecycler, child)
                     if (pos in newShelves.indices) {
+                        holder.boundShelfKey = shelfKeyProvider(newShelves[pos])
+                        holder.boundGeneration = scrollStateGeneration
                         holder.posterAdapter.setShowRankBadges(newShelves[pos].showRankBadges)
                         holder.posterAdapter.submit(newShelves[pos].items)
                     }
@@ -842,16 +1090,10 @@ class CatalogActivity : WiHubBaseActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val v = LayoutInflater.from(parent.context)
                 .inflate(R.layout.item_catalog_shelf, parent, false)
-            val posterAdapter = PosterCatalogAdapter(
-                showRankBadges = false,
-                onClick = onItemClick,
-                onFocused = onItemFocused,
-                onLongClick = onItemLongClick,
-                onCardClick = onCardClick,
-                onCardFocusChanged = onCardFocusChanged
-            )
+            val posterAdapter = createPosterAdapter(showRankBadges = false)
             val holder = Holder(v, posterAdapter)
-            holder.recycler.layoutManager = LinearLayoutManager(parent.context, LinearLayoutManager.HORIZONTAL, false)
+            holder.recycler.layoutManager = AlignedTvLinearLayoutManager(parent.context)
+            holder.recycler.itemAnimator = null
             holder.recycler.setRecycledViewPool(viewPool)
             holder.recycler.setHasFixedSize(true)
             holder.recycler.adapter = posterAdapter
@@ -860,14 +1102,48 @@ class CatalogActivity : WiHubBaseActivity() {
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val shelf = shelves[position]
+            val shelfKey = shelfKeyProvider(shelf)
             holder.title.text = shelf.title
-            holder.posterAdapter.setShowRankBadges(shelf.showRankBadges)
-            holder.posterAdapter.submit(shelf.items)
+
+            if (holder.boundShelfKey != shelfKey || holder.boundGeneration != scrollStateGeneration) {
+                // Salva scroll da prateleira anterior apenas se pertencer à geração atual.
+                saveScrollStateForHolder(holder)
+                holder.boundShelfKey = shelfKey
+                holder.boundGeneration = scrollStateGeneration
+
+                // Troca para um novo PosterCatalogAdapter para evitar DiffUtil cruzado herdando o scroll
+                // da prateleira reciclada anterior.
+                // Nota (Onda 2): opcionalmente trocar por PosterCatalogAdapter.replaceAllImmediate()
+                // quando MediaAdapters.kt for atualizado.
+                val freshAdapter = createPosterAdapter(showRankBadges = shelf.showRankBadges)
+                freshAdapter.submit(shelf.items)
+                holder.posterAdapter = freshAdapter
+                holder.recycler.swapAdapter(freshAdapter, false)
+
+                val lm = holder.recycler.layoutManager as? LinearLayoutManager
+                val savedState = shelfScrollStates[shelfKey]
+                if (savedState != null) {
+                    lm?.onRestoreInstanceState(savedState)
+                } else {
+                    lm?.scrollToPositionWithOffset(0, 0)
+                }
+            } else {
+                holder.posterAdapter.setShowRankBadges(shelf.showRankBadges)
+                holder.posterAdapter.submit(shelf.items)
+            }
+        }
+
+        override fun onViewRecycled(holder: Holder) {
+            saveScrollStateForHolder(holder)
+            holder.boundShelfKey = null
+            super.onViewRecycled(holder)
         }
 
         override fun getItemCount(): Int = shelves.size
 
-        class Holder(v: View, val posterAdapter: PosterCatalogAdapter) : RecyclerView.ViewHolder(v) {
+        class Holder(v: View, var posterAdapter: PosterCatalogAdapter) : RecyclerView.ViewHolder(v) {
+            var boundShelfKey: String? = null
+            var boundGeneration: Int = -1
             val title: TextView = v.findViewById(R.id.shelfTitle)
             val recycler: RecyclerView = v.findViewById(R.id.shelfRecycler)
         }
@@ -878,6 +1154,8 @@ class CatalogActivity : WiHubBaseActivity() {
         const val TYPE_MOVIE = "movie"
         const val TYPE_SERIES = "series"
         private const val FILTER_ALL = "Todos"
+        private const val HERO_IMAGE_DEBOUNCE_MS = 220L
+        private const val MAX_SHELF_FOCUS_ATTEMPTS = 3
 
         fun launch(context: Context, mediaType: String) {
             val intent = Intent(context, CatalogActivity::class.java).apply {

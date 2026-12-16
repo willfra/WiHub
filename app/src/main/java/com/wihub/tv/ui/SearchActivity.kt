@@ -28,7 +28,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.core.view.doOnNextLayout
 import androidx.recyclerview.widget.RecyclerView
 import com.wihub.tv.R
 import com.wihub.tv.billing.BillingManager
@@ -82,6 +82,7 @@ class SearchActivity : WiHubBaseActivity() {
     private lateinit var searchHistoryRecycler: RecyclerView
     private lateinit var searchSuggestionsRecycler: RecyclerView
     private lateinit var searchStatus: TextView
+    private lateinit var searchResultsScroll: HomeScrollView
     private lateinit var liveHeader: TextView
     private lateinit var liveRecycler: RecyclerView
     private lateinit var mediaHeader: TextView
@@ -98,7 +99,13 @@ class SearchActivity : WiHubBaseActivity() {
 
     private var isSidebarExpanded: Boolean = false
     private var sidebarWidthAnimator: ValueAnimator? = null
-    private var lastContentFocusView: View? = null
+    private var lastSidebarReturnSlot: SearchFocusSlot? = null
+
+    private data class SearchFocusSlot(
+        val row: SearchRow,
+        val adapterPosition: Int = 0,
+        val preferClearHistory: Boolean = false
+    )
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var isListeningVoice: Boolean = false
@@ -155,6 +162,9 @@ class SearchActivity : WiHubBaseActivity() {
     }
 
     override fun onDestroy() {
+        if (::searchResultsScroll.isInitialized) {
+            searchResultsScroll.cancelScrollAnimation()
+        }
         inlineTrailers.releaseAll()
         stopInlineVoiceListening()
         speechRecognizer?.destroy()
@@ -169,29 +179,109 @@ class SearchActivity : WiHubBaseActivity() {
         if (::mediaActions.isInitialized && mediaActions.handleKeyEvent(event)) return true
         if (event.action == KeyEvent.ACTION_DOWN) {
             val focused = currentFocus
-            if (focused != null) {
-                if (isDescendantOf(focused, searchSidebar)) {
-                    if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || event.keyCode == KeyEvent.KEYCODE_BACK) {
-                        setSidebarExpanded(false)
-                        (lastContentFocusView?.takeIf { it.isShown } ?: searchInput).requestFocus()
-                        return true
-                    }
-                    return super.dispatchKeyEvent(event)
+
+            // 1. Dentro da sidebar lateral
+            if (focused != null && isDescendantOf(focused, searchSidebar)) {
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || event.keyCode == KeyEvent.KEYCODE_BACK) {
+                    setSidebarExpanded(false)
+                    restoreFocusSlotOrInput(lastSidebarReturnSlot)
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
+
+            // 2. Navegação vertical determinística sobre fileiras visíveis e não vazias.
+            // Sempre consome DPAD_UP/DPAD_DOWN para travar nas pontas e nunca vazar para a sidebar.
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (focused == null) {
+                    searchInput.requestFocus()
+                    return true
                 }
 
-                if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && shouldOpenSidebarOnLeft(focused)) {
-                    lastContentFocusView = focused
+                // Caso interno do bloco de Histórico: descer de "Limpar histórico" entra nos chips do histórico
+                if (focused === btnClearHistory && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+                    searchHistorySection.visibility == View.VISIBLE && historyAdapter.itemCount > 0
+                ) {
+                    focusItemInRecycler(
+                        searchHistoryRecycler,
+                        targetCenterX = TvFocusRows.viewCenterXInWindow(btnClearHistory)
+                    )
+                    return true
+                }
+
+                val currentRow = currentSearchRow(focused)
+                if (currentRow == null) {
+                    searchInput.requestFocus()
+                    return true
+                }
+
+                val visibleRows = visibleSearchRows()
+                val direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+                val nextRow = TvFocusRows.resolveNextSearchRow(visibleRows, currentRow, direction)
+                if (nextRow == null || nextRow == currentRow) {
+                    return true // trava na 1ª ou na última fileira visível
+                }
+
+                val targetX = TvFocusRows.viewCenterXInWindow(focused)
+                if (focused === btnRunSearch && nextRow == SearchRow.HISTORY &&
+                    btnClearHistory.visibility == View.VISIBLE
+                ) {
+                    searchResultsScroll.animateScrollToY(0, 220L)
+                    btnClearHistory.requestFocus()
+                    return true
+                }
+
+                focusSearchRow(nextRow, targetCenterX = targetX)
+                return true
+            }
+
+            // 3. Navegação horizontal determinística nas fileiras e barra superior
+            if (focused != null) {
+                if (focused === btnClearHistory) {
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            val chip = TvFocusRows.bestVisibleChildByX(searchHistoryRecycler, Int.MAX_VALUE)
+                            if (chip != null) {
+                                chip.requestFocus()
+                            } else {
+                                lastSidebarReturnSlot = SearchFocusSlot(SearchRow.HISTORY, preferClearHistory = true)
+                                searchSideSearch.requestFocus()
+                            }
+                            return true
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> return true
+                    }
+                }
+
+                if (focused === btnRunSearch && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    return true
+                }
+
+                if (focused === btnVoiceSearch && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    lastSidebarReturnSlot = SearchFocusSlot(SearchRow.TOP_BAR)
                     searchSideSearch.requestFocus()
                     return true
                 }
 
-                if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    listOf(searchHistoryRecycler, searchSuggestionsRecycler, mediaRecycler, liveRecycler, appsRecycler).forEach { rv ->
-                        if (isDescendantOf(focused, rv)) {
-                            val pos = rv.findContainingViewHolder(focused)?.bindingAdapterPosition ?: -1
-                            val count = rv.adapter?.itemCount ?: 0
-                            if (pos >= 0 && pos >= count - 1) return true
+                val hostRv = findContainingSearchRecycler(focused)
+                if (hostRv != null &&
+                    (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+                ) {
+                    val pos = TvFocusRows.safeAdapterPosition(hostRv, focused)
+                    if (pos == RecyclerView.NO_POSITION) {
+                        return true // ignora tecla durante atualização assíncrona do adapter
+                    }
+                    val count = hostRv.adapter?.itemCount ?: 0
+                    if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && pos <= 0) {
+                        lastSidebarReturnSlot = captureCurrentFocusSlot()
+                        searchSideSearch.requestFocus()
+                        return true
+                    }
+                    if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && pos >= count - 1) {
+                        if (hostRv === searchHistoryRecycler && btnClearHistory.visibility == View.VISIBLE) {
+                            btnClearHistory.requestFocus()
                         }
+                        return true
                     }
                 }
             }
@@ -199,15 +289,213 @@ class SearchActivity : WiHubBaseActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun shouldOpenSidebarOnLeft(focused: View): Boolean {
-        if (focused === btnVoiceSearch) return true
-        listOf(searchHistoryRecycler, searchSuggestionsRecycler, mediaRecycler, liveRecycler, appsRecycler).forEach { rv ->
-            if (isDescendantOf(focused, rv)) {
-                val holder = rv.findContainingViewHolder(focused)
-                return holder == null || holder.bindingAdapterPosition <= 0
+    private fun searchRecyclers(): List<RecyclerView> =
+        listOf(searchHistoryRecycler, searchSuggestionsRecycler, mediaRecycler, liveRecycler, appsRecycler)
+
+    private fun findContainingSearchRecycler(view: View): RecyclerView? {
+        for (rv in searchRecyclers()) {
+            if (isDescendantOf(view, rv)) return rv
+        }
+        return null
+    }
+
+    private fun visibleSearchRows(): List<SearchRow> = buildList {
+        add(SearchRow.TOP_BAR)
+        if (searchHistorySection.visibility == View.VISIBLE && historyAdapter.itemCount > 0) {
+            add(SearchRow.HISTORY)
+        }
+        if (searchSuggestionsRecycler.visibility == View.VISIBLE &&
+            (searchSuggestionsRecycler.adapter?.itemCount ?: 0) > 0
+        ) {
+            add(SearchRow.SUGGESTIONS)
+        }
+        if (mediaRecycler.visibility == View.VISIBLE && mediaAdapter.itemCount > 0) {
+            add(SearchRow.MEDIA)
+        }
+        if (liveRecycler.visibility == View.VISIBLE && liveAdapter.itemCount > 0) {
+            add(SearchRow.LIVE)
+        }
+        if (appsRecycler.visibility == View.VISIBLE && appsAdapter.itemCount > 0) {
+            add(SearchRow.APPS)
+        }
+    }
+
+    private fun currentSearchRow(focused: View): SearchRow? = when {
+        focused === btnVoiceSearch ||
+            focused === searchInput ||
+            focused === btnClearSearch ||
+            focused === btnRunSearch -> SearchRow.TOP_BAR
+        focused === btnClearHistory || isDescendantOf(focused, searchHistoryRecycler) -> SearchRow.HISTORY
+        isDescendantOf(focused, searchSuggestionsRecycler) -> SearchRow.SUGGESTIONS
+        isDescendantOf(focused, mediaRecycler) -> SearchRow.MEDIA
+        isDescendantOf(focused, liveRecycler) -> SearchRow.LIVE
+        isDescendantOf(focused, appsRecycler) -> SearchRow.APPS
+        else -> null
+    }
+
+    private fun captureCurrentFocusSlot(): SearchFocusSlot? {
+        val focused = currentFocus ?: return null
+        if (isDescendantOf(focused, searchSidebar)) return null
+        val row = currentSearchRow(focused) ?: return null
+        if (focused === btnClearHistory) {
+            return SearchFocusSlot(SearchRow.HISTORY, adapterPosition = 0, preferClearHistory = true)
+        }
+        val rv = findContainingSearchRecycler(focused)
+        val pos = if (rv != null) {
+            TvFocusRows.safeAdapterPosition(rv, focused).coerceAtLeast(0)
+        } else {
+            0
+        }
+        return SearchFocusSlot(row = row, adapterPosition = pos)
+    }
+
+    private fun focusSearchRow(
+        row: SearchRow,
+        targetCenterX: Int,
+        preferredAdapterPosition: Int = -1
+    ) {
+        when (row) {
+            SearchRow.TOP_BAR -> {
+                searchResultsScroll.animateScrollToY(0, 220L)
+                focusTopBarByX(targetCenterX)
+            }
+            SearchRow.HISTORY -> {
+                searchResultsScroll.animateScrollToY(0, 220L)
+                focusItemInRecycler(searchHistoryRecycler, targetCenterX, preferredAdapterPosition)
+            }
+            SearchRow.SUGGESTIONS -> {
+                searchResultsScroll.animateScrollToY(0, 220L)
+                focusItemInRecycler(searchSuggestionsRecycler, targetCenterX, preferredAdapterPosition)
+            }
+            SearchRow.MEDIA -> {
+                scrollResultsToHeader(mediaHeader)
+                focusItemInRecycler(mediaRecycler, targetCenterX, preferredAdapterPosition)
+            }
+            SearchRow.LIVE -> {
+                scrollResultsToHeader(liveHeader)
+                focusItemInRecycler(liveRecycler, targetCenterX, preferredAdapterPosition)
+            }
+            SearchRow.APPS -> {
+                scrollResultsToHeader(appsHeader)
+                focusItemInRecycler(appsRecycler, targetCenterX, preferredAdapterPosition)
             }
         }
-        return false
+    }
+
+    private fun focusTopBarByX(targetCenterX: Int) {
+        if (targetCenterX < 0) {
+            searchInput.requestFocus()
+            return
+        }
+        val controls = buildList<View> {
+            add(btnVoiceSearch)
+            add(searchInput)
+            if (btnClearSearch.visibility == View.VISIBLE) add(btnClearSearch)
+            add(btnRunSearch)
+        }
+        val candidates = controls.mapIndexed { idx, view ->
+            VisibleCandidate(
+                index = idx,
+                centerX = TvFocusRows.viewCenterXInWindow(view),
+                completelyVisible = view.visibility == View.VISIBLE && view.width > 0
+            )
+        }
+        val bestIdx = TvFocusRows.selectBestVisibleIndex(candidates, targetCenterX)
+        (if (bestIdx != null) controls[bestIdx] else searchInput).requestFocus()
+    }
+
+    private fun scrollResultsToHeader(header: View) {
+        val perform = {
+            if (!isFinishing && !isDestroyed && header.visibility == View.VISIBLE) {
+                val topPaddingPx = (8f * resources.displayMetrics.density).toInt()
+                val targetY = (header.top - topPaddingPx).coerceAtLeast(0)
+                searchResultsScroll.animateScrollToY(targetY, durationMs = 260L)
+            }
+        }
+        if (header.isLayoutRequested) {
+            header.doOnNextLayout { perform() }
+        } else {
+            perform()
+        }
+    }
+
+    private fun focusItemInRecycler(
+        rv: RecyclerView,
+        targetCenterX: Int,
+        preferredAdapterPosition: Int = -1
+    ): Boolean {
+        val count = rv.adapter?.itemCount ?: 0
+        if (count <= 0 || rv.visibility != View.VISIBLE) return false
+
+        if (preferredAdapterPosition >= 0) {
+            val clamped = preferredAdapterPosition.coerceIn(0, count - 1)
+            val existing = rv.findViewHolderForAdapterPosition(clamped)?.itemView
+            if (existing != null && existing.isAttachedToWindow && existing.visibility == View.VISIBLE && existing.hasFocusable()) {
+                existing.requestFocus()
+                return true
+            }
+            rv.scrollToPosition(clamped)
+            rv.post {
+                if (isFinishing || isDestroyed || rv.visibility != View.VISIBLE) return@post
+                val target = rv.findViewHolderForAdapterPosition(clamped)?.itemView
+                    ?: TvFocusRows.bestVisibleChildByX(rv, targetCenterX)
+                target?.requestFocus()
+            }
+            return true
+        }
+
+        val immediate = TvFocusRows.bestVisibleChildByX(rv, targetCenterX)
+        if (immediate != null) {
+            immediate.requestFocus()
+            return true
+        }
+        rv.post {
+            if (isFinishing || isDestroyed || rv.visibility != View.VISIBLE) return@post
+            TvFocusRows.bestVisibleChildByX(rv, targetCenterX)?.requestFocus()
+        }
+        return true
+    }
+
+    private fun restoreFocusSlotOrInput(slot: SearchFocusSlot?) {
+        val visible = visibleSearchRows()
+        if (slot != null && slot.row in visible) {
+            if (slot.row == SearchRow.HISTORY && slot.preferClearHistory && btnClearHistory.visibility == View.VISIBLE) {
+                btnClearHistory.requestFocus()
+                return
+            }
+            if (slot.row == SearchRow.TOP_BAR) {
+                searchInput.requestFocus()
+                return
+            }
+            focusSearchRow(slot.row, targetCenterX = -1, preferredAdapterPosition = slot.adapterPosition)
+            return
+        }
+        searchInput.requestFocus()
+    }
+
+    private fun restoreFocusIfLostAfterUpdate(previousSlot: SearchFocusSlot?) {
+        searchResultsScroll.post {
+            if (isFinishing || isDestroyed) return@post
+            if (::mediaActions.isInitialized && mediaActions.isVisible) return@post
+
+            val current = currentFocus
+            val inSidebar = current != null && isDescendantOf(current, searchSidebar)
+            // Se o usuário já estava na sidebar intencionalmente, não rouba o foco dela.
+            if (previousSlot == null && inSidebar) return@post
+
+            val currentRow = current?.let { currentSearchRow(it) }
+            val focusHealthy = current != null &&
+                current.isAttachedToWindow &&
+                current.isShown &&
+                current !== searchResultsScroll &&
+                !inSidebar &&
+                currentRow != null &&
+                currentRow in visibleSearchRows()
+
+            if (!focusHealthy) {
+                restoreFocusSlotOrInput(previousSlot)
+            }
+        }
     }
 
     private fun isDescendantOf(child: View, ancestor: View): Boolean {
@@ -260,6 +548,7 @@ class SearchActivity : WiHubBaseActivity() {
         searchHistoryRecycler = findViewById(R.id.searchHistoryRecycler)
         searchSuggestionsRecycler = findViewById(R.id.searchSuggestionsRecycler)
         searchStatus = findViewById(R.id.searchStatus)
+        searchResultsScroll = findViewById(R.id.searchResultsScroll)
         liveHeader = findViewById(R.id.searchLiveHeader)
         liveRecycler = findViewById(R.id.searchLiveRecycler)
         mediaHeader = findViewById(R.id.searchMediaHeader)
@@ -279,7 +568,8 @@ class SearchActivity : WiHubBaseActivity() {
             searchInput.setSelection(term.length)
             runGlobalSearch(immediate = true, saveToHistory = true)
         }
-        searchHistoryRecycler.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        searchHistoryRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
+        searchHistoryRecycler.itemAnimator = null
         searchHistoryRecycler.adapter = historyAdapter
         refreshSearchHistoryUi()
 
@@ -293,7 +583,8 @@ class SearchActivity : WiHubBaseActivity() {
         val quickTerms = listOf(
             "Homem-Aranha", "Interestelar", "Batman", "Avatar", "Pluto", "SBT", "Notícias", "Animação"
         )
-        searchSuggestionsRecycler.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        searchSuggestionsRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
+        searchSuggestionsRecycler.itemAnimator = null
         searchSuggestionsRecycler.adapter = SuggestionAdapter(quickTerms) { term ->
             searchInput.setText(term)
             searchInput.setSelection(term.length)
@@ -336,7 +627,8 @@ class SearchActivity : WiHubBaseActivity() {
                 }
             }
         )
-        mediaRecycler.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        mediaRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
+        mediaRecycler.itemAnimator = null
         mediaRecycler.setHasFixedSize(true)
         mediaRecycler.adapter = mediaAdapter
 
@@ -347,14 +639,16 @@ class SearchActivity : WiHubBaseActivity() {
                 PlayerActivity.launch(this, list, index)
             }
         )
-        liveRecycler.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        liveRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
+        liveRecycler.itemAnimator = null
         liveRecycler.adapter = liveAdapter
 
         appsAdapter = AppsAdapter { app ->
             saveCurrentQueryToHistoryIfNeeded()
             runCatching { startActivity(app.launchIntent) }
         }
-        appsRecycler.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        appsRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
+        appsRecycler.itemAnimator = null
         appsRecycler.adapter = appsAdapter
 
         btnRunSearch.setOnClickListener { runGlobalSearch(immediate = true, saveToHistory = true) }
@@ -561,8 +855,10 @@ class SearchActivity : WiHubBaseActivity() {
         uiScope.launch {
             val history = withContext(Dispatchers.IO) { SearchHistoryStore.load(this@SearchActivity) }
             if (isFinishing || isDestroyed) return@launch
+            val prevSlot = captureCurrentFocusSlot()
             historyAdapter.submit(history)
             searchHistorySection.visibility = if (history.isNotEmpty()) View.VISIBLE else View.GONE
+            restoreFocusIfLostAfterUpdate(prevSlot)
         }
     }
 
@@ -642,6 +938,13 @@ class SearchActivity : WiHubBaseActivity() {
         searchJob?.cancel()
         searchJob = uiScope.launch {
             if (!BillingManager.refreshLocalEvaluation(this@SearchActivity).isStreamingAllowed) {
+                val installed = withContext(Dispatchers.IO) {
+                    cachedSessionApps ?: run {
+                        val hidden = configStore.load().hiddenPackages.toSet()
+                        appRepo.loadInstalledApps(hidden).also { cachedSessionApps = it }
+                    }
+                }
+                val prevSlot = captureCurrentFocusSlot()
                 mediaAdapter.submit(emptyList())
                 mediaHeader.visibility = View.GONE
                 mediaRecycler.visibility = View.GONE
@@ -649,12 +952,6 @@ class SearchActivity : WiHubBaseActivity() {
                 liveHeader.visibility = View.GONE
                 liveRecycler.visibility = View.GONE
 
-                val installed = withContext(Dispatchers.IO) {
-                    cachedSessionApps ?: run {
-                        val hidden = configStore.load().hiddenPackages.toSet()
-                        appRepo.loadInstalledApps(hidden).also { cachedSessionApps = it }
-                    }
-                }
                 appsHeader.text = "Apps instalados (${installed.size})"
                 appsAdapter.submit(installed)
                 appsHeader.visibility = if (installed.isNotEmpty()) View.VISIBLE else View.GONE
@@ -662,6 +959,7 @@ class SearchActivity : WiHubBaseActivity() {
                 searchStatus.visibility = View.VISIBLE
                 searchStatus.text =
                     "Streaming pausado · Você continua podendo buscar e abrir todos os seus apps instalados."
+                restoreFocusIfLostAfterUpdate(prevSlot)
                 return@launch
             }
 
@@ -697,19 +995,23 @@ class SearchActivity : WiHubBaseActivity() {
                 }.distinctBy { it.id }
             }
 
+            val live = liveDef.await()
+            val prevSlot = captureCurrentFocusSlot()
+
             mediaHeader.text = "Em alta agora"
             mediaAdapter.submit(mixed)
             mediaHeader.visibility = if (mixed.isNotEmpty()) View.VISIBLE else View.GONE
             mediaRecycler.visibility = if (mixed.isNotEmpty()) View.VISIBLE else View.GONE
 
-            val live = liveDef.await()
             liveHeader.text = "TV ao vivo recomendada"
             liveAdapter.submit(live)
             liveHeader.visibility = if (live.isNotEmpty()) View.VISIBLE else View.GONE
             liveRecycler.visibility = if (live.isNotEmpty()) View.VISIBLE else View.GONE
 
+            appsAdapter.submit(emptyList())
             appsHeader.visibility = View.GONE
             appsRecycler.visibility = View.GONE
+            restoreFocusIfLostAfterUpdate(prevSlot)
         }
     }
 
@@ -737,6 +1039,7 @@ class SearchActivity : WiHubBaseActivity() {
                     }
                     allApps.filter { it.label.contains(query, ignoreCase = true) }
                 }
+                val prevSlot = captureCurrentFocusSlot()
                 mediaAdapter.submit(emptyList())
                 mediaHeader.visibility = View.GONE
                 mediaRecycler.visibility = View.GONE
@@ -753,6 +1056,7 @@ class SearchActivity : WiHubBaseActivity() {
                 } else {
                     "Nenhum app encontrado para \"$query\" · Streaming pausado (apoie em Ajustes para liberar filmes, séries e TV ao vivo)."
                 }
+                restoreFocusIfLostAfterUpdate(prevSlot)
                 return@launch
             }
 
@@ -785,6 +1089,8 @@ class SearchActivity : WiHubBaseActivity() {
                     }
                 }
 
+            val prevSlot = captureCurrentFocusSlot()
+
             mediaHeader.text = "Filmes e séries (${mediaHits.size})"
             mediaAdapter.submit(mediaHits)
             mediaHeader.visibility = if (mediaHits.isNotEmpty()) View.VISIBLE else View.GONE
@@ -806,6 +1112,7 @@ class SearchActivity : WiHubBaseActivity() {
             } else {
                 "Nenhum resultado encontrado para \"$query\"."
             }
+            restoreFocusIfLostAfterUpdate(prevSlot)
         }
     }
 

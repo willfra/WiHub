@@ -10,7 +10,10 @@ import com.wihub.tv.iptv.M3uParser
 import com.wihub.tv.network.NetworkModule
 import com.wihub.tv.network.NetworkModule.awaitString
 import com.wihub.tv.player.CodecProfileInfo
+import com.wihub.tv.player.CreditsSegmentsClient
 import com.wihub.tv.player.DeviceCodecCapabilities
+import com.wihub.tv.player.EpisodeTransitionGuard
+import com.wihub.tv.player.PlaybackCreditsPolicy
 import com.wihub.tv.player.PlayerActivity
 import com.wihub.tv.player.StreamProbeUtils
 import kotlinx.coroutines.runBlocking
@@ -37,6 +40,7 @@ class PlaybackRegressionTests {
     fun tearDown() {
         NetworkModule.clearPlaybackCookies()
         PlayerActivity.SessionHolder.clearAllServerFailures()
+        CreditsSegmentsClient.clearCache()
     }
 
     @Test
@@ -387,5 +391,183 @@ class PlaybackRegressionTests {
         assertEquals("https://live.freetv.example/record.m3u8", merged[0].streamUrl)
         assertEquals(listOf("https://dead.otteravision.com/record.m3u8"), merged[0].backupUrls)
         assertEquals("https://freetv.example/", merged[0].httpHeaders["Referer"])
+    }
+
+    @Test
+    fun playbackCreditsPolicyHandlesMoviesSeriesAndRealCreditsTimestamps() {
+        val min = 60_000L
+
+        // sanitizeCreditsStartMs for series (80%..99% and remaining <= 5 min)
+        val ep45 = 45L * min
+        assertEquals(42L * min, PlaybackCreditsPolicy.sanitizeCreditsStartMs("series", ep45, 42L * min))
+        assertNull(PlaybackCreditsPolicy.sanitizeCreditsStartMs("series", ep45, 35L * min)) // < 80% & > 5m remaining
+        assertNull(PlaybackCreditsPolicy.sanitizeCreditsStartMs("series", ep45, 39L * min)) // 86% but 6m remaining (> 5m)
+        assertNull(PlaybackCreditsPolicy.sanitizeCreditsStartMs("series", ep45, (ep45 * 0.995).toLong())) // > 99%
+
+        // sanitizeCreditsStartMs for movies (82%..99% and remaining <= 15 min)
+        val movie120 = 120L * min
+        assertEquals(110L * min, PlaybackCreditsPolicy.sanitizeCreditsStartMs("movie", movie120, 110L * min))
+        assertNull(PlaybackCreditsPolicy.sanitizeCreditsStartMs("movie", movie120, 95L * min)) // < 82% & 25m remaining
+        assertNull(PlaybackCreditsPolicy.sanitizeCreditsStartMs("movie", movie120, 102L * min)) // 85% but 18m remaining (> 15m)
+        assertNull(PlaybackCreditsPolicy.sanitizeCreditsStartMs("movie", movie120, 0L))
+
+        // resolveNextEpisodePromptMs: valid real credits <= 180s (clamped >= 15s) vs fallbacks (45s / 30s, never 25s)
+        assertEquals(90_000L, PlaybackCreditsPolicy.resolveNextEpisodePromptMs(ep45, ep45 - 90_000L))
+        assertEquals(15_000L, PlaybackCreditsPolicy.resolveNextEpisodePromptMs(20L * min, 20L * min - 12_000L))
+        assertEquals(45_000L, PlaybackCreditsPolicy.resolveNextEpisodePromptMs(ep45, ep45 - 240_000L)) // 4m > 180s -> fallback 45s
+        assertEquals(45_000L, PlaybackCreditsPolicy.resolveNextEpisodePromptMs(50L * min, null))
+        assertEquals(30_000L, PlaybackCreditsPolicy.resolveNextEpisodePromptMs(22L * min, null))
+
+        // isReachedCreditsOrCompleted: real valid credits trigger immediately; invalid credits ignored
+        assertTrue(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("movie", 107L * min, movie120, 106L * min))
+        assertFalse(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("movie", 107L * min, movie120, 60L * min))
+
+        // Long movie (>= 75 min): >= 92% OR (>= 90% && remaining <= 8 min)
+        val movie80 = 80L * min
+        assertTrue(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("movie", 72L * min, movie80, null)) // 90% & 8 min left
+        assertFalse(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("movie", 108L * min, movie120, null)) // 90% & 12 min left
+        assertTrue(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("movie", 111L * min, movie120, null)) // 92.5%
+
+        // Short movie (< 75 min): >= 94%
+        val movie60 = 60L * min
+        assertFalse(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("movie", 55L * min, movie60, null)) // 91%
+        assertTrue(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("movie", 57L * min, movie60, null)) // 95%
+
+        // Long series (>= 25 min): remaining <= 60s OR >= 94%
+        assertTrue(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("series", ep45 - 55_000L, ep45, null))
+        assertTrue(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("series", (ep45 * 0.945).toLong(), ep45, null))
+        assertFalse(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("series", ep45 - 180_000L, ep45, null)) // 93.3%, 3m left
+
+        // Short series (< 25 min): remaining <= 35s OR >= 95%
+        val ep20 = 20L * min
+        assertTrue(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("series", ep20 - 30_000L, ep20, null))
+        assertFalse(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("series", ep20 - 70_000L, ep20, null)) // 94.1%, 70s left
+        assertTrue(PlaybackCreditsPolicy.isReachedCreditsOrCompleted("series", (ep20 * 0.955).toLong(), ep20, null))
+    }
+
+    @Test
+    fun creditsSegmentsClientParsesQueriesPayloadsAndCachesLruResponses() {
+        val seriesQ = CreditsSegmentsClient.parseMediaQuery("series", "tt0903747:1:2")
+        assertEquals("tt0903747", seriesQ?.imdbId)
+        assertEquals(1, seriesQ?.season)
+        assertEquals(2, seriesQ?.episode)
+        assertEquals(
+            "https://api.theintrodb.org/v3/media?imdb_id=tt0903747&season=1&episode=2",
+            CreditsSegmentsClient.buildRequestUrl(seriesQ!!)
+        )
+
+        val movieQ = CreditsSegmentsClient.parseMediaQuery("movie", "tt0816692")
+        assertEquals("https://api.theintrodb.org/v3/media?imdb_id=tt0816692", CreditsSegmentsClient.buildRequestUrl(movieQ!!))
+
+        assertNull(CreditsSegmentsClient.parseMediaQuery("series", "tt0903747"))
+        assertNull(CreditsSegmentsClient.parseMediaQuery("movie", "tmdb:12345"))
+
+        assertEquals(
+            2_580_000L,
+            CreditsSegmentsClient.parseCreditsStartMs("""{"credits":[{"start_ms":2580000,"end_ms":2640000}]}""")
+        )
+        assertNull(CreditsSegmentsClient.parseCreditsStartMs("""{"credits":[]}"""))
+        assertNull(CreditsSegmentsClient.parseCreditsStartMs("""{"credits":[{"start_ms":0}]}"""))
+        assertNull(CreditsSegmentsClient.parseCreditsStartMs("not-json"))
+
+        val hits = AtomicInteger(0)
+        ServerSocket(0, 10, InetAddress.getByName("127.0.0.1")).use { server ->
+            val port = server.localPort
+            val worker = thread(start = true) {
+                repeat(2) {
+                    val sock = runCatching { server.accept() }.getOrNull() ?: return@repeat
+                    sock.use {
+                        val reader = BufferedReader(InputStreamReader(it.getInputStream()))
+                        val reqLine = reader.readLine().orEmpty()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        hits.incrementAndGet()
+                        val resp = if (reqLine.contains("imdb_id=tt0903747")) {
+                            val body = """{"credits":[{"start_ms":2610000,"end_ms":2700000}]}"""
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+                        } else {
+                            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        }
+                        it.getOutputStream().write(resp.toByteArray())
+                        it.getOutputStream().flush()
+                    }
+                }
+            }
+
+            val base = "http://127.0.0.1:$port"
+            runBlocking {
+                val first = CreditsSegmentsClient.fetchCreditsStartMs("series", "tt0903747:1:1", baseUrl = base)
+                val cached = CreditsSegmentsClient.fetchCreditsStartMs("series", "tt0903747:1:1", baseUrl = base)
+                assertEquals(2_610_000L, first)
+                assertEquals(2_610_000L, cached)
+
+                val missing = CreditsSegmentsClient.fetchCreditsStartMs("movie", "tt0000404", baseUrl = base)
+                assertNull(missing)
+            }
+            worker.join(3_000)
+            assertEquals(2, hits.get())
+        }
+    }
+
+    @Test
+    fun episodeTransitionGuardPreventsDoubleSkipDoubleClickStaleTokensAndLateErrors() {
+        val guard = EpisodeTransitionGuard()
+        var currentEpisodeIndex = 0
+
+        // 1) Initial load of Ep 0
+        val ep0Token = guard.onInitialLoadStarted()
+        assertEquals(1L, ep0Token)
+        assertFalse(guard.shouldHandlePlayerEnded())
+        assertTrue(guard.shouldIgnoreLateError(streamsEmpty = true))
+        guard.onVideoRevealed(ep0Token)
+        assertTrue(guard.hasRevealedVideo)
+        assertFalse(guard.isTransitioning)
+        assertTrue(guard.shouldHandlePlayerEnded())
+
+        // 2) User clicks "Próximo episódio" -> transitions to Ep 1
+        val ep1Token = guard.tryBeginNextEpisode(fromEnded = false)
+        assertEquals(2L, ep1Token)
+        currentEpisodeIndex += 1
+        assertEquals(1, currentEpisodeIndex)
+        assertTrue(guard.isTransitioning)
+        assertFalse(guard.hasRevealedVideo)
+
+        // 3) Rapid double-click on "Próximo episódio" during transition -> blocked!
+        assertNull(guard.tryBeginNextEpisode(fromEnded = false))
+        assertEquals(1, currentEpisodeIndex)
+
+        // 4) Late STATE_ENDED from Ep 0 while Ep 1 is still loading -> MUST be ignored (no 2x skip!)
+        assertFalse(guard.shouldHandlePlayerEnded())
+        assertNull(guard.tryBeginNextEpisode(fromEnded = true))
+        assertEquals(1, currentEpisodeIndex)
+
+        // 5) Late onPlayerError while Ep 1 streams are still empty -> ignored; once populated -> handled
+        assertTrue(guard.shouldIgnoreLateError(streamsEmpty = true))
+        assertFalse(guard.shouldIgnoreLateError(streamsEmpty = false))
+
+        // 6) Stale coroutine completion from Ep 0 -> discarded
+        assertFalse(guard.isCurrentSession(ep0Token))
+        assertTrue(guard.isCurrentSession(ep1Token!!))
+        guard.onVideoRevealed(ep0Token) // stale reveal ignored!
+        assertFalse(guard.hasRevealedVideo)
+
+        // 7) Ep 1 reveals -> transition completes; legitimate STATE_ENDED now advances to Ep 2
+        guard.onVideoRevealed(ep1Token)
+        assertTrue(guard.hasRevealedVideo)
+        assertFalse(guard.isTransitioning)
+        assertTrue(guard.shouldHandlePlayerEnded())
+
+        val ep2Token = guard.tryBeginNextEpisode(fromEnded = true)
+        assertEquals(3L, ep2Token)
+        currentEpisodeIndex += 1
+        assertEquals(2, currentEpisodeIndex)
+
+        // 8) If Ep 2 fails all sources or hits CAM prompt, transition ends cleanly without enabling STATE_ENDED
+        guard.onTransitionFailedOrPrompted(ep2Token!!)
+        assertFalse(guard.isTransitioning)
+        assertFalse(guard.hasRevealedVideo)
+        assertFalse(guard.shouldHandlePlayerEnded())
     }
 }

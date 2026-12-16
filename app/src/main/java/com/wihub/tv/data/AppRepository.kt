@@ -1,7 +1,9 @@
 package com.wihub.tv.data
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.drawable.Drawable
@@ -117,7 +119,34 @@ class AppRepository(private val context: Context) {
             customOrder = customOrder,
             preferredOrder = preferredOrder
         )
+
+        fun canUninstall(context: Context, packageName: String): Boolean {
+            val appInfo = runCatching {
+                context.packageManager.getApplicationInfo(packageName, 0)
+            }.getOrNull() ?: return false
+            val isProtectedSystemApp =
+                (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                    (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            return !isProtectedSystemApp
+        }
+
+        fun launchUninstall(activity: Activity, packageName: String): Boolean {
+            if (!canUninstall(activity, packageName)) return false
+            val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return runCatching {
+                activity.startActivity(intent)
+                true
+            }.getOrDefault(false)
+        }
     }
+
+    fun canUninstall(context: Context = this.context, packageName: String): Boolean =
+        Companion.canUninstall(context, packageName)
+
+    fun launchUninstall(activity: Activity, packageName: String): Boolean =
+        Companion.launchUninstall(activity, packageName)
 
     fun loadTvInputs(): List<TvInputSource> {
         val result = mutableListOf<TvInputSource>()

@@ -146,13 +146,23 @@ data class EconomySummary(
 }
 
 data class InitialRemoteConfig(
-    val cityName: String = "",
-    val latitude: Double? = null,
-    val longitude: Double? = null,
+    val weatherCity: String = "",
+    val weatherLat: Double? = null,
+    val weatherLon: Double? = null,
+    val weatherAuto: Boolean? = null,
+    val wallpaperMode: String = "",
     val wallpaperId: String = "",
+    val uiScalePercent: Int? = null,
     val m3uUrl: String = "",
-    val epgUrl: String = ""
-)
+    val m3uName: String = "",
+    val epgUrl: String = "",
+    val addonUrls: List<String> = emptyList()
+) {
+    // Backward-compatible aliases for legacy callers/tests
+    val cityName: String get() = weatherCity
+    val latitude: Double? get() = weatherLat
+    val longitude: Double? get() = weatherLon
+}
 
 data class PairingStartResult(
     val deviceCode: String,
@@ -169,7 +179,9 @@ data class PairingPollResult(
     val deviceToken: String = "",
     val email: String = "",
     val licenseToken: String = "",
-    val initialConfig: InitialRemoteConfig? = null
+    val initialConfig: InitialRemoteConfig? = null,
+    val trialGranted: Boolean = true,
+    val trialDenialReason: String? = null
 )
 
 data class EntitlementSyncResult(

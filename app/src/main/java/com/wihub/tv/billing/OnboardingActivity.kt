@@ -1,5 +1,6 @@
 package com.wihub.tv.billing
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
@@ -7,6 +8,7 @@ import android.view.animation.PathInterpolator
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.wihub.tv.R
 import com.wihub.tv.ui.AcrylicBackdrop
 import com.wihub.tv.ui.RoundedOutline
@@ -23,15 +25,18 @@ import kotlinx.coroutines.withContext
 
 /**
  * First-run TV onboarding & QR Code device pairing flow:
- * 1. Welcome screen explaining the 30-day free trial (with an "Apps only" option so launcher users are never trapped).
+ * 1. Welcome screen explaining the 30-day free trial (with a temporary "Fazer depois" escape so launcher users are never trapped).
  * 2. Live QR Code + human-readable `WIH-XXXX` code polling `/api/tv/pair/poll`.
- * 3. Smooth completion animation applying remote initial setup (weather city, wallpaper, optional M3U) and returning to Home.
+ * 3. Smooth completion applying remote initial setup (weather, wallpaper, UI scale, IPTV/EPG, addons)
+ *    or presenting support options clearly when free trial was already used on the account/TV.
  */
 class OnboardingActivity : WiHubBaseActivity() {
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var pairingJob: Job? = null
     private var hasCompleted = false
+    private var isOfflineErrorState = false
+    private var awaitingManualChoiceAfterConnect = false
 
     private lateinit var welcomeContainer: View
     private lateinit var qrContainer: View
@@ -39,6 +44,9 @@ class OnboardingActivity : WiHubBaseActivity() {
     private lateinit var checkIcon: View
     private lateinit var connectedTitle: TextView
     private lateinit var connectedSubtitle: TextView
+    private lateinit var connectedActionsRow: View
+    private lateinit var btnConnectedSupport: TextView
+    private lateinit var btnConnectedAppsOnly: TextView
 
     private lateinit var welcomeTitle: TextView
     private lateinit var btnStartActivation: TextView
@@ -69,6 +77,9 @@ class OnboardingActivity : WiHubBaseActivity() {
         checkIcon = findViewById(R.id.onboardingCheckIcon)
         connectedTitle = findViewById(R.id.onboardingConnectedTitle)
         connectedSubtitle = findViewById(R.id.onboardingConnectedSubtitle)
+        connectedActionsRow = findViewById(R.id.onboardingConnectedActions)
+        btnConnectedSupport = findViewById(R.id.btnConnectedSupport)
+        btnConnectedAppsOnly = findViewById(R.id.btnConnectedAppsOnly)
 
         welcomeTitle = findViewById(R.id.welcomeTitle)
         btnStartActivation = findViewById(R.id.btnStartActivation)
@@ -89,9 +100,19 @@ class OnboardingActivity : WiHubBaseActivity() {
         }
 
         btnStartActivation.setOnClickListener { enterQrStep() }
-        btnWelcomeAppsOnly.setOnClickListener { exitToAppsOnly() }
+        btnWelcomeAppsOnly.setOnClickListener { deferForThisSessionAndExit() }
         btnRegenerateCode.setOnClickListener { startPairingFlow() }
-        btnQrAppsOnly.setOnClickListener { exitToAppsOnly() }
+        btnQrAppsOnly.setOnClickListener { deferForThisSessionAndExit() }
+
+        btnConnectedSupport.setOnClickListener {
+            startActivity(Intent(this, SupportPaywallActivity::class.java))
+            setResult(RESULT_OK)
+            finish()
+        }
+        btnConnectedAppsOnly.setOnClickListener {
+            setResult(RESULT_OK)
+            finish()
+        }
 
         if (fromStreamingGate) {
             enterQrStep()
@@ -103,17 +124,45 @@ class OnboardingActivity : WiHubBaseActivity() {
     private fun enterQrStep() {
         welcomeContainer.visibility = View.GONE
         qrContainer.visibility = View.VISIBLE
+        resetQrButtonsNormalState()
         btnRegenerateCode.post { btnRegenerateCode.requestFocus() }
         startPairingFlow()
     }
 
-    private fun exitToAppsOnly() {
-        BillingManager.setAppsOnlyMode(this, true)
+    /**
+     * Explicit user action ("Fazer depois" / "Abrir Apps da TV (offline)").
+     * Defers onboarding ONLY for the current process/boot; pressing HOME never calls this.
+     */
+    private fun deferForThisSessionAndExit() {
+        BillingManager.deferOnboardingForThisSession()
         finish()
+    }
+
+    private fun resetQrButtonsNormalState() {
+        isOfflineErrorState = false
+        btnRegenerateCode.text = "Gerar novo código"
+        btnRegenerateCode.setBackgroundResource(R.drawable.glass_pill_bg)
+        btnRegenerateCode.setTextColor(ContextCompat.getColor(this, R.color.brand_ivory))
+        btnQrAppsOnly.text = "Fazer depois"
+    }
+
+    private fun applyQrOfflineErrorState(baseUrl: String) {
+        isOfflineErrorState = true
+        qrLoading.visibility = View.GONE
+        tvPairingCode.text = "SEM CONEXÃO"
+        tvPairingUrl.text = baseUrl.removePrefix("https://").removePrefix("http://")
+        tvPairingStatus.text =
+            "Não foi possível conectar ao servidor. Verifique a internet e clique em 'Tentar novamente' ou use 'Abrir Apps da TV (offline)'."
+        btnRegenerateCode.text = "Tentar novamente"
+        btnRegenerateCode.setBackgroundResource(R.drawable.hero_primary_pill_bg)
+        btnRegenerateCode.setTextColor(ContextCompat.getColor(this, R.color.brand_petrol_dark))
+        btnQrAppsOnly.text = "Abrir Apps da TV (offline)"
+        btnRegenerateCode.post { btnRegenerateCode.requestFocus() }
     }
 
     private fun startPairingFlow() {
         pairingJob?.cancel()
+        resetQrButtonsNormalState()
         qrLoading.visibility = View.VISIBLE
         qrImageView.setImageBitmap(null)
         tvPairingCode.text = "--- ----"
@@ -127,11 +176,7 @@ class OnboardingActivity : WiHubBaseActivity() {
         pairingJob = uiScope.launch {
             val started = WiHubAccountClient.startPairing(baseUrl, deviceHash, deviceName, appVersion)
             if (started == null) {
-                qrLoading.visibility = View.GONE
-                tvPairingCode.text = "SEM CONEXÃO"
-                tvPairingUrl.text = baseUrl.removePrefix("https://").removePrefix("http://")
-                tvPairingStatus.text =
-                    "Não foi possível conectar ao servidor. Verifique a internet e clique em 'Gerar novo código' ou use 'Só Apps da TV'."
+                applyQrOfflineErrorState(baseUrl)
                 return@launch
             }
 
@@ -161,7 +206,7 @@ class OnboardingActivity : WiHubBaseActivity() {
                         val snap = withContext(Dispatchers.IO) {
                             BillingManager.onPairingApproved(this@OnboardingActivity, poll)
                         }
-                        playConnectedAndFinish(snap)
+                        playConnectedAndFinish(snap, poll)
                         return@launch
                     }
                     "EXPIRED", "INVALID", "CONSUMED" -> {
@@ -176,16 +221,44 @@ class OnboardingActivity : WiHubBaseActivity() {
         }
     }
 
-    private fun playConnectedAndFinish(snapshot: BillingSnapshot) {
+    private fun playConnectedAndFinish(snapshot: BillingSnapshot, poll: PairingPollResult) {
         if (hasCompleted || isFinishing) return
         hasCompleted = true
         pairingJob?.cancel()
 
-        connectedSubtitle.text = when (snapshot.state) {
-            AccessState.TRIAL -> "Seus ${snapshot.daysRemaining} dias grátis começaram · abrindo o WiHub..."
-            AccessState.ACTIVE -> "Acesso ativo confirmado (${snapshot.email}) · abrindo o WiHub..."
-            AccessState.EXEMPT -> "Acesso vitalício confirmado · abrindo o WiHub..."
-            else -> "Conta conectada (${snapshot.email}) · abrindo o WiHub..."
+        val streamingUnlocked = snapshot.isStreamingAllowed
+        awaitingManualChoiceAfterConnect = !streamingUnlocked
+
+        if (streamingUnlocked) {
+            connectedTitle.text = "Conta conectada e configurações aplicadas!"
+            connectedSubtitle.text = when (snapshot.state) {
+                AccessState.TRIAL -> {
+                    val days = snapshot.daysRemaining.coerceAtLeast(1)
+                    "Avaliação gratuita ativa ($days dias restantes) · abrindo o WiHub..."
+                }
+                AccessState.ACTIVE -> {
+                    "Apoio ativo confirmado (${snapshot.daysRemaining} dias · ${snapshot.email}) · abrindo o WiHub..."
+                }
+                AccessState.EXEMPT -> "Acesso vitalício confirmado (${snapshot.email}) · abrindo o WiHub..."
+                AccessState.GRACE_PERIOD -> {
+                    "Conta conectada (${snapshot.email}) · período de carência ativo · abrindo o WiHub..."
+                }
+                else -> "Conta conectada (${snapshot.email}) · abrindo o WiHub..."
+            }
+            connectedActionsRow.visibility = View.GONE
+        } else {
+            connectedTitle.text = "Conta conectada — avaliação gratuita já utilizada nesta conta/TV"
+            connectedSubtitle.text = when (poll.trialDenialReason?.trim()?.lowercase()) {
+                "device_used", "device_already_claimed" ->
+                    "Esta TV já utilizou o período de avaliação gratuita. Apoie o WiHub (a partir de R$ 1,00) para liberar o streaming ou continue nos Apps da TV."
+                "account_used", "account_already_used" ->
+                    "A conta ${snapshot.email} já utilizou a avaliação gratuita. Apoie o WiHub (a partir de R$ 1,00) para liberar o streaming ou continue nos Apps da TV."
+                "already_active" ->
+                    "Sua conta já possui um período ativo ou vitalício. Veja os detalhes do apoio ou continue nos Apps da TV."
+                else ->
+                    "A avaliação gratuita já foi utilizada nesta conta ou TV. Escolha 'Ver opções de apoio' para liberar filmes, séries e TV ao vivo, ou vá para os Apps da TV."
+            }
+            connectedActionsRow.visibility = View.VISIBLE
         }
 
         val easeOut = PathInterpolator(0.23f, 1f, 0.32f, 1f)
@@ -231,12 +304,23 @@ class OnboardingActivity : WiHubBaseActivity() {
                     .setInterpolator(easeOut)
                     .start()
 
-                uiScope.launch {
-                    delay(1_900L)
-                    if (!isFinishing) {
-                        setResult(RESULT_OK)
-                        finish()
+                if (streamingUnlocked) {
+                    uiScope.launch {
+                        delay(1_900L)
+                        if (!isFinishing) {
+                            setResult(RESULT_OK)
+                            finish()
+                        }
                     }
+                } else {
+                    connectedActionsRow.alpha = 0f
+                    connectedActionsRow.animate()
+                        .alpha(1f)
+                        .setStartDelay(180L)
+                        .setDuration(240L)
+                        .setInterpolator(easeOut)
+                        .start()
+                    btnConnectedSupport.post { btnConnectedSupport.requestFocus() }
                 }
             }
             .start()
@@ -244,6 +328,11 @@ class OnboardingActivity : WiHubBaseActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (awaitingManualChoiceAfterConnect) {
+                setResult(RESULT_OK)
+                finish()
+                return true
+            }
             if (qrContainer.visibility == View.VISIBLE && !fromStreamingGate && !hasCompleted) {
                 pairingJob?.cancel()
                 qrContainer.visibility = View.GONE
@@ -251,7 +340,13 @@ class OnboardingActivity : WiHubBaseActivity() {
                 btnStartActivation.post { btnStartActivation.requestFocus() }
                 return true
             }
-            exitToAppsOnly()
+            if (fromStreamingGate) {
+                // Came from tapping Streaming Zone: return cleanly without deferring boot onboarding
+                finish()
+                return true
+            }
+            // On boot welcome screen, guide focus explicitly to "Fazer depois" instead of silently deferring
+            btnWelcomeAppsOnly.requestFocus()
             return true
         }
         return super.onKeyDown(keyCode, event)

@@ -4,13 +4,15 @@ import android.animation.ObjectAnimator
 import android.content.Context
 import android.graphics.Rect
 import android.util.AttributeSet
+import android.view.KeyEvent
 import android.view.View
 import android.view.animation.PathInterpolator
 import android.widget.ScrollView
 
 /**
  * Custom ScrollView for TV D-pad navigation that completely delegates focus scrolling
- * to smooth, interruptible smooth acrylic-style scroll animations instead of framework jumps.
+ * to smooth, interruptible smooth acrylic-style scroll animations instead of framework jumps,
+ * and never intercepts D-Pad directional keys or steals focus from its children.
  */
 class HomeScrollView @JvmOverloads constructor(
     context: Context,
@@ -20,6 +22,25 @@ class HomeScrollView @JvmOverloads constructor(
 
     private var scrollAnimator: ObjectAnimator? = null
     private val smoothCurve = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+
+    init {
+        isFocusable = false
+        isFocusableInTouchMode = false
+    }
+
+    override fun executeKeyEvent(event: KeyEvent): Boolean {
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT -> false
+            else -> super.executeKeyEvent(event)
+        }
+    }
+
+    override fun arrowScroll(direction: Int): Boolean {
+        return false
+    }
 
     override fun requestChildRectangleOnScreen(
         child: View,

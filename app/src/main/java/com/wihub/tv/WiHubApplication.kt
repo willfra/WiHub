@@ -1,5 +1,6 @@
 package com.wihub.tv
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentCallbacks2
 import coil.Coil
@@ -14,8 +15,8 @@ import com.wihub.tv.ui.AcrylicBackdrop
 import java.io.File
 
 /**
- * Custom Application managing shared networking, bounded Coil image caches (12% heap / 48 MiB disk),
- * and active memory trimming under TV RAM pressure.
+ * Custom Application managing shared networking, bounded Coil image caches (12-15% heap capped at 20 MiB / 48 MiB disk),
+ * low-RAM decode parallelism limits, and non-disruptive memory trimming under TV RAM pressure.
  */
 class WiHubApplication : Application(), ImageLoaderFactory {
 
@@ -27,11 +28,19 @@ class WiHubApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         NetworkModule.init(this)
+        val am = getSystemService(ACTIVITY_SERVICE) as? ActivityManager
+        val maxHeapBytes = Runtime.getRuntime().maxMemory()
+        val isLowRam = (am?.isLowRamDevice == true) || maxHeapBytes <= LOW_RAM_HEAP_THRESHOLD_BYTES
+        val memFraction = if (isLowRam) 0.12 else 0.15
+        val memCacheBytes = (maxHeapBytes * memFraction).toLong()
+            .coerceIn(MIN_MEM_CACHE_BYTES, MAX_MEM_CACHE_BYTES)
+            .toInt()
+
         return ImageLoader.Builder(this)
             .okHttpClient { NetworkModule.coilClient }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.12)
+                    .maxSizeBytes(memCacheBytes)
                     .build()
             }
             .diskCache {
@@ -39,6 +48,11 @@ class WiHubApplication : Application(), ImageLoaderFactory {
                     .directory(File(cacheDir, "coil_image_cache"))
                     .maxSizeBytes(48L * 1024L * 1024L)
                     .build()
+            }
+            .apply {
+                if (isLowRam) {
+                    bitmapFactoryMaxParallelism(2)
+                }
             }
             .allowRgb565(true)
             .crossfade(false)
@@ -49,13 +63,13 @@ class WiHubApplication : Application(), ImageLoaderFactory {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-            AcrylicBackdrop.trimWindowBlur()
-        } else if (
-            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
-        ) {
+        // Do NOT clear Coil memory cache or translation cache during foreground RUNNING_LOW / RUNNING_CRITICAL,
+        // which fire routinely on 1 GB TVs and cause visible poster flashing & EN->PT reloads.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             trimAllCaches()
+        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { Coil.imageLoader(this).memoryCache?.clear() }
+            AcrylicBackdrop.trimWindowBlur()
         }
     }
 
@@ -68,5 +82,11 @@ class WiHubApplication : Application(), ImageLoaderFactory {
         runCatching { Coil.imageLoader(this).memoryCache?.clear() }
         AcrylicBackdrop.trimWindowBlur()
         CatalogCacheManager.trimMemory()
+    }
+
+    companion object {
+        private const val LOW_RAM_HEAP_THRESHOLD_BYTES = 192L * 1024L * 1024L
+        private const val MIN_MEM_CACHE_BYTES = 4L * 1024L * 1024L
+        private const val MAX_MEM_CACHE_BYTES = 20L * 1024L * 1024L
     }
 }

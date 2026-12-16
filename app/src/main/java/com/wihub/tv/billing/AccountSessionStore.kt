@@ -10,6 +10,19 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /**
+ * Pure boot-time policy deciding whether the first-run account linking wizard should be displayed.
+ *
+ * Legacy persisted `apps_only_mode = true` is intentionally ignored so unlinked installations are
+ * guided to link their account on app update/boot, while already-linked TVs never see the wizard.
+ */
+object FirstRunLinkPolicy {
+    fun shouldShowOnboardingOnBoot(
+        hasLinkedAccount: Boolean,
+        deferredThisProcess: Boolean
+    ): Boolean = !hasLinkedAccount && !deferredThisProcess
+}
+
+/**
  * Local persistent store for the linked WiHub TV account, signed offline license,
  * monotonic server timestamp, and 30-day Live TV session counter.
  */
@@ -51,6 +64,11 @@ class AccountSessionStore(context: Context) {
         get() = prefs.getString(KEY_SUPPORT_SHORT_URL, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_SUPPORT_SHORT_URL, value.trim()).apply()
 
+    /**
+     * Legacy persisted flag kept for backward compatibility only.
+     * Boot-time onboarding visibility is now governed by [FirstRunLinkPolicy] using
+     * in-memory deferral per process instead of permanently disabling onboarding on disk.
+     */
     var isAppsOnlyMode: Boolean
         get() = prefs.getBoolean(KEY_APPS_ONLY_MODE, false)
         set(value) = prefs.edit().putBoolean(KEY_APPS_ONLY_MODE, value).apply()

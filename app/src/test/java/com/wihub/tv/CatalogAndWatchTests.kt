@@ -9,6 +9,7 @@ import com.wihub.tv.catalog.StreamAudioProfile
 import com.wihub.tv.catalog.AddonCatalogClient
 import com.wihub.tv.data.AppRepository
 import com.wihub.tv.data.WallpaperCatalog
+import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WatchProgressItem
 import com.wihub.tv.data.WiHubConfig
 import com.wihub.tv.player.PlayerActivity
@@ -886,5 +887,102 @@ class CatalogAndWatchTests {
             com.wihub.tv.player.TrailerCache.normalizeCacheKey(segA),
             com.wihub.tv.player.TrailerCache.normalizeCacheKey(segB)
         )
+    }
+
+    @Test
+    fun watchProgressMigrationV9RebuildsLegacyV7AndBrokenV8SchemasAndSkipsCleanV9() {
+        assertEquals(9, WatchProgressDatabase.DB_VERSION)
+        assertEquals(60_000L, WatchProgressDatabase.MIN_CONTINUE_POSITION_MS)
+
+        // 1) Legacy v7 schema: has NOT NULL stremio_deep_link, no external_deep_link
+        val v7Cols = setOf(
+            "content_id", "media_type", "title", "subtitle", "backdrop_url", "stream_url",
+            "stremio_deep_link", "position_ms", "duration_ms", "updated_at",
+            "logo_url", "stream_label", "completed", "hidden_from_continue", "source_manifest_url"
+        )
+        assertTrue(WatchProgressDatabase.needsLegacyDeepLinkRebuild(v7Cols))
+        val v7Statements = WatchProgressDatabase.buildLegacyDeepLinkMigrationSqlStatements(v7Cols)
+        assertEquals(5, v7Statements.size)
+        assertTrue(v7Statements[1].contains("CREATE TABLE watch_progress_new"))
+        assertFalse(v7Statements[1].contains("stremio_deep_link"))
+        assertTrue(v7Statements[1].contains("external_deep_link TEXT NOT NULL DEFAULT ''"))
+        assertTrue(v7Statements[2].contains("INSERT OR REPLACE INTO watch_progress_new"))
+        assertTrue(v7Statements[2].contains("COALESCE(stremio_deep_link, '')"))
+        assertEquals("DROP TABLE watch_progress", v7Statements[3])
+        assertEquals("ALTER TABLE watch_progress_new RENAME TO watch_progress", v7Statements[4])
+
+        // 2) Broken v8 schema (upgraded from v7): has BOTH stremio_deep_link AND external_deep_link
+        val brokenV8Cols = v7Cols + "external_deep_link"
+        assertTrue(WatchProgressDatabase.needsLegacyDeepLinkRebuild(brokenV8Cols))
+        val v8Statements = WatchProgressDatabase.buildLegacyDeepLinkMigrationSqlStatements(brokenV8Cols)
+        assertEquals(5, v8Statements.size)
+        assertFalse(v8Statements[1].contains("stremio_deep_link"))
+        assertTrue(v8Statements[2].contains("COALESCE(NULLIF(external_deep_link, ''), stremio_deep_link, '')"))
+
+        // 3) Clean fresh v8/v9 schema: no stremio_deep_link -> no rebuild needed
+        val cleanCols = brokenV8Cols - "stremio_deep_link"
+        assertFalse(WatchProgressDatabase.needsLegacyDeepLinkRebuild(cleanCols))
+        assertTrue(WatchProgressDatabase.buildLegacyDeepLinkMigrationSqlStatements(cleanCols).isEmpty())
+
+        // 4) Continue Watching query filters by >= 60s WITHOUT requiring >= 3% on long movies
+        val recentWhere = WatchProgressDatabase.buildRecentContinueWhereClause(12)
+        assertTrue(recentWhere.contains("position_ms >= 60000"))
+        assertFalse(recentWhere.contains("position_ms * 100"))
+    }
+
+    @Test
+    fun watchProgressUpsertGuardBlocksSideEffectsOnFailedRowIdAndUpdatesStateFlowOnSuccess() {
+        val versionBefore = WatchProgressDatabase.dataVersion.get()
+        var removedFromWatchLater = false
+
+        val failedOk = WatchProgressDatabase.handleUpsertRowId(-1L, "tt0816692") {
+            removedFromWatchLater = true
+            WatchProgressDatabase.bumpDataVersion()
+        }
+        assertFalse(failedOk)
+        assertFalse(removedFromWatchLater)
+        assertEquals(versionBefore, WatchProgressDatabase.dataVersion.get())
+
+        val succeededOk = WatchProgressDatabase.handleUpsertRowId(42L, "tt0816692") {
+            removedFromWatchLater = true
+            WatchProgressDatabase.bumpDataVersion()
+        }
+        assertTrue(succeededOk)
+        assertTrue(removedFromWatchLater)
+        assertEquals(versionBefore + 1L, WatchProgressDatabase.dataVersion.get())
+        assertEquals(WatchProgressDatabase.dataVersion.get(), WatchProgressDatabase.dataVersionFlow.value)
+    }
+
+    @Test
+    fun watchProgressItemIsCompletedFollowsMovieAndSeriesCreditsPolicy() {
+        // Long movie (120 min): 92% (110.4 min) marks completed even before 95%
+        val longMovie = WatchProgressItem(
+            contentId = "tt100",
+            mediaType = "movie",
+            title = "Filme Longo",
+            subtitle = "2025",
+            backdropUrl = "",
+            streamUrl = "https://x/m.mp4",
+            positionMs = 111L * 60_000L,
+            durationMs = 120L * 60_000L,
+            updatedAt = 1L
+        )
+        assertTrue(longMovie.isCompleted())
+        assertFalse(longMovie.copy(positionMs = 100L * 60_000L).isCompleted())
+
+        // Long series episode (45 min): remaining 55s -> completed; remaining 2m -> not completed
+        val longEp = WatchProgressItem(
+            contentId = "tt200:1:1",
+            mediaType = "series",
+            title = "Série",
+            subtitle = "T1 E1",
+            backdropUrl = "",
+            streamUrl = "https://x/e.mp4",
+            positionMs = 45L * 60_000L - 55_000L,
+            durationMs = 45L * 60_000L,
+            updatedAt = 1L
+        )
+        assertTrue(longEp.isCompleted())
+        assertFalse(longEp.copy(positionMs = 42L * 60_000L).isCompleted())
     }
 }

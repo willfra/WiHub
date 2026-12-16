@@ -3,11 +3,15 @@ package com.wihub.tv
 import com.wihub.tv.billing.AccessState
 import com.wihub.tv.billing.AccountSessionStore
 import com.wihub.tv.billing.BillingConfig
+import com.wihub.tv.billing.BillingManager
 import com.wihub.tv.billing.EconomySummary
+import com.wihub.tv.billing.FirstRunLinkPolicy
+import com.wihub.tv.billing.InitialRemoteConfig
 import com.wihub.tv.billing.LicensePayload
 import com.wihub.tv.billing.LicenseVerifier
 import com.wihub.tv.billing.MonthlyUsageStats
 import com.wihub.tv.billing.WiHubAccountClient
+import com.wihub.tv.data.WiHubConfig
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -311,5 +315,150 @@ class BillingAndLicenseTests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
             AccountSessionStore.sha256Hex("abc")
         )
+    }
+
+    @Test
+    fun firstRunLinkPolicyShowsOnboardingUntilLinkedOrDeferredInProcess() {
+        assertTrue(
+            FirstRunLinkPolicy.shouldShowOnboardingOnBoot(
+                hasLinkedAccount = false,
+                deferredThisProcess = false
+            )
+        )
+        assertFalse(
+            FirstRunLinkPolicy.shouldShowOnboardingOnBoot(
+                hasLinkedAccount = false,
+                deferredThisProcess = true
+            )
+        )
+        assertFalse(
+            FirstRunLinkPolicy.shouldShowOnboardingOnBoot(
+                hasLinkedAccount = true,
+                deferredThisProcess = false
+            )
+        )
+        assertFalse(
+            FirstRunLinkPolicy.shouldShowOnboardingOnBoot(
+                hasLinkedAccount = true,
+                deferredThisProcess = true
+            )
+        )
+    }
+
+    @Test
+    fun parsePairingPollJsonSupportsExpandedInitialConfigAndTrialDenial() {
+        val expandedJson = """
+            {
+              "status": "APPROVED",
+              "deviceId": "dev-42",
+              "deviceToken": "tok-secret-4242424242",
+              "email": "usuario@wihub.app",
+              "licenseToken": "payload.sig",
+              "trialGranted": false,
+              "trialDenialReason": "device_used",
+              "initialConfig": {
+                "weatherCity": "Belo Horizonte",
+                "weatherLat": -19.9167,
+                "weatherLon": -43.9345,
+                "weatherAuto": false,
+                "wallpaperMode": "fixed",
+                "wallpaperId": "night_lencois",
+                "uiScalePercent": 110,
+                "m3uUrl": "https://iptv.example.com/br.m3u",
+                "m3uName": "Lista Sala",
+                "epgUrl": "https://iptv.example.com/epg.xml",
+                "addonUrls": [
+                  "https://addon1.example.com/manifest.json",
+                  "https://addon2.example.com/manifest.json",
+                  "https://addon1.example.com/manifest.json"
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val parsed = BillingManager.parsePairingPollJson(expandedJson)
+        assertNotNull(parsed)
+        assertEquals("APPROVED", parsed!!.status)
+        assertFalse(parsed.trialGranted)
+        assertEquals("device_used", parsed.trialDenialReason)
+
+        val cfg = parsed.initialConfig
+        assertNotNull(cfg)
+        assertEquals("Belo Horizonte", cfg!!.weatherCity)
+        assertEquals("Belo Horizonte", cfg.cityName)
+        assertEquals(-19.9167, cfg.weatherLat!!, 0.0001)
+        assertEquals(-43.9345, cfg.weatherLon!!, 0.0001)
+        assertEquals(false, cfg.weatherAuto)
+        assertEquals("fixed", cfg.wallpaperMode)
+        assertEquals("night_lencois", cfg.wallpaperId)
+        assertEquals(110, cfg.uiScalePercent)
+        assertEquals("https://iptv.example.com/br.m3u", cfg.m3uUrl)
+        assertEquals("Lista Sala", cfg.m3uName)
+        assertEquals("https://iptv.example.com/epg.xml", cfg.epgUrl)
+        assertEquals(
+            listOf(
+                "https://addon1.example.com/manifest.json",
+                "https://addon2.example.com/manifest.json"
+            ),
+            cfg.addonUrls
+        )
+    }
+
+    @Test
+    fun mergeInitialRemoteConfigValidatesCoordsClampsScaleAndDeduplicatesSources() {
+        val base = WiHubConfig()
+
+        // 1. City without valid lat/lon must NOT overwrite São Paulo coordinates
+        val invalidCityRes = BillingManager.mergeInitialRemoteConfig(
+            current = base,
+            remote = InitialRemoteConfig(
+                weatherCity = "Manaus",
+                weatherLat = null,
+                weatherLon = null,
+                uiScalePercent = 60 // below 85 -> clamps to 85
+            )
+        )
+        assertTrue(invalidCityRes.changed)
+        assertEquals("São Paulo", invalidCityRes.config.cityName)
+        assertEquals(-23.5505, invalidCityRes.config.latitude, 0.0001)
+        assertEquals(-46.6333, invalidCityRes.config.longitude, 0.0001)
+        assertEquals(85, invalidCityRes.config.uiScalePercent)
+        assertFalse(invalidCityRes.shouldSyncIptv)
+
+        // 2. Full valid config applies city+coords, wallpaperMode=auto, clamped scale, M3U+EPG and unique addons
+        val existingAddonUrl = base.addons.first().manifestUrl
+        val fullRes = BillingManager.mergeInitialRemoteConfig(
+            current = base,
+            remote = InitialRemoteConfig(
+                weatherCity = "Florianópolis",
+                weatherLat = -27.5954,
+                weatherLon = -48.5480,
+                weatherAuto = true,
+                wallpaperMode = "auto",
+                wallpaperId = "night_coast",
+                uiScalePercent = 145, // above 120 -> clamps to 120
+                m3uUrl = "https://tv.example.com/custom.m3u",
+                m3uName = "Minha IPTV Casa",
+                epgUrl = "https://tv.example.com/epg.xml",
+                addonUrls = listOf(
+                    existingAddonUrl,
+                    "https://custom-addon.example.org/manifest.json",
+                    "ftp://invalid-scheme.example.org/manifest.json"
+                )
+            )
+        )
+        assertTrue(fullRes.changed)
+        assertTrue(fullRes.shouldSyncIptv)
+        assertEquals("Florianópolis", fullRes.config.cityName)
+        assertEquals(-27.5954, fullRes.config.latitude, 0.0001)
+        assertEquals(-48.5480, fullRes.config.longitude, 0.0001)
+        assertTrue(fullRes.config.autoLocation)
+        assertEquals("auto", fullRes.config.wallpaperId)
+        assertEquals(120, fullRes.config.uiScalePercent)
+        assertEquals("Minha IPTV Casa", fullRes.config.playlists.first().name)
+        assertEquals("https://tv.example.com/custom.m3u", fullRes.config.playlists.first().m3uUrl)
+        assertEquals("https://tv.example.com/epg.xml", fullRes.config.playlists.first().epgUrl)
+        assertEquals(base.addons.size + 1, fullRes.config.addons.size)
+        assertEquals("https://custom-addon.example.org/manifest.json", fullRes.config.addons.last().manifestUrl)
     }
 }

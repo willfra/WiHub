@@ -1,8 +1,8 @@
 package com.wihub.tv.catalog
 
 import android.content.Context
-import com.wihub.tv.data.AddonConfig
 import com.wihub.tv.data.WiHubConfigStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -57,12 +58,20 @@ data class MediaCatalogSnapshot(
  * Process-wide + disk-backed catalog cache & background preloader.
  *
  * - Loads disk cache on cold start in ~20ms so Home, Movies, and Series open INSTANTLY (0ms).
- * - Preloads Home + Movies + Series + Portuguese (PT-BR) metadata translations in background.
- * - Automatically refreshes on app launch, TV wake from suspend (SCREEN_ON), or after 20 min inactivity.
+ * - Decouples Home from the 13 genre catalogs so Home publishes immediately after its own sources.
+ * - Uses per-source 7s timeouts, anti-degradation shelf merging, and item-identity stabilization
+ *   so background refreshes never shrink shelves or flicker already-displayed posters.
+ * - Caps Home updates to at most 2 emissions per boot (disk snapshot + 1 consolidated refresh).
+ * - Cache TTL: 60 min for Home, 6 hours for genre shelves.
  */
 object CatalogCacheManager {
 
-    const val STALE_AFTER_MS = 20 * 60 * 1000L
+    const val HOME_STALE_AFTER_MS = 60 * 60 * 1000L
+    const val GENRES_STALE_AFTER_MS = 6 * 60 * 60 * 1000L
+    const val STALE_AFTER_MS = HOME_STALE_AFTER_MS
+
+    private const val SOURCE_TIMEOUT_MS = 7_000L
+    private const val TRANSLATE_BUDGET_MS = 3_000L
     private const val PT_NEGATIVE_TTL_MS = 30 * 60 * 1000L
     private const val MAX_PT_META_CACHE = 500
     private const val CACHE_FILE_NAME = "wihub_catalog_cache_v1.json"
@@ -70,6 +79,7 @@ object CatalogCacheManager {
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val addonClient = AddonCatalogClient()
     private val refreshMutex = Mutex()
+    private val genresMutex = Mutex()
     private val metaSemaphore = Semaphore(6)
 
     private val _homeFlow = MutableStateFlow<HomeCatalogSnapshot?>(null)
@@ -94,11 +104,22 @@ object CatalogCacheManager {
     }
     private val inFlightEnrich = ConcurrentHashMap<String, Deferred<MediaItemSummary>>()
 
+    private val diskLoadLock = Any()
+
     @Volatile
     private var diskLoaded = false
 
     @Volatile
+    private var diskLoadedDeferred: CompletableDeferred<Unit> = CompletableDeferred()
+
+    @Volatile
     private var lastFullRefreshMs = 0L
+
+    @Volatile
+    private var lastHomeRefreshMs = 0L
+
+    @Volatile
+    private var lastGenresRefreshMs = 0L
 
     private fun metaKey(type: String, id: String): String =
         "${type.lowercase()}:${id.trim().lowercase()}"
@@ -135,6 +156,10 @@ object CatalogCacheManager {
         }
     }
 
+    /**
+     * Trims the in-memory PT-BR translation cache.
+     * Should only be invoked at TRIM_MEMORY_BACKGROUND or above (or onLowMemory).
+     */
     fun trimMemory() {
         synchronized(ptCacheLock) {
             ptNegativeCache.clear()
@@ -151,14 +176,70 @@ object CatalogCacheManager {
     }
 
     fun isStale(nowMs: Long = System.currentTimeMillis()): Boolean {
-        return lastFullRefreshMs == 0L || (nowMs - lastFullRefreshMs) >= STALE_AFTER_MS
+        val ref = maxOf(lastHomeRefreshMs, lastFullRefreshMs)
+        return ref == 0L || (nowMs - ref) >= HOME_STALE_AFTER_MS
+    }
+
+    fun areGenresStale(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val ref = maxOf(lastGenresRefreshMs, lastFullRefreshMs)
+        return ref == 0L || (nowMs - ref) >= GENRES_STALE_AFTER_MS
+    }
+
+    /**
+     * Anti-degradation shelf merge: if [incoming] is empty or shrank below 60% of [previous]
+     * (when [previous] has at least 5 items), preserves [previous] so transient source failures
+     * never shrink shelves or degrade the persisted disk cache.
+     */
+    fun mergeShelfStable(
+        previous: List<MediaItemSummary>,
+        incoming: List<MediaItemSummary>
+    ): List<MediaItemSummary> {
+        if (incoming.isEmpty()) return previous
+        if (previous.size >= 5 && incoming.size * 100 < previous.size * 60) {
+            return previous
+        }
+        return incoming
+    }
+
+    /**
+     * Preserves already-displayed item identity fields (`name`, `description`, `posterUrl`, `logoUrl`)
+     * keyed by `type:id` so refreshes never swap Cinemeta <-> TMDB artwork/titles on cards already on
+     * screen, while allowing ratings and release dates to stay fresh.
+     */
+    fun stabilizeItems(
+        previous: List<MediaItemSummary>,
+        incoming: List<MediaItemSummary>
+    ): List<MediaItemSummary> {
+        if (previous.isEmpty() || incoming.isEmpty()) return incoming
+        val prevByKey = HashMap<String, MediaItemSummary>(previous.size * 2)
+        for (item in previous) {
+            val key = metaKey(item.type, item.id)
+            if (!prevByKey.containsKey(key)) {
+                prevByKey[key] = item
+            }
+        }
+        return incoming.map { item ->
+            val prev = prevByKey[metaKey(item.type, item.id)] ?: return@map item
+            item.copy(
+                name = prev.name.ifBlank { item.name },
+                description = prev.description.ifBlank { item.description },
+                posterUrl = prev.posterUrl.ifBlank { item.posterUrl },
+                logoUrl = prev.logoUrl.ifBlank { item.logoUrl },
+                backgroundUrl = item.backgroundUrl.ifBlank { prev.backgroundUrl },
+                imdbRating = item.imdbRating.ifBlank { prev.imdbRating },
+                releaseInfo = item.releaseInfo.ifBlank { prev.releaseInfo },
+                genres = item.genres.ifEmpty { prev.genres },
+                sourceManifestUrl = prev.sourceManifestUrl.ifBlank { item.sourceManifestUrl },
+                releasedAt = ReleaseDateUtils.preferRicherDate(prev.releasedAt, item.releasedAt)
+            )
+        }
     }
 
     /**
      * Loads persisted JSON cache from disk into RAM on [Dispatchers.IO] without blocking Main Thread.
      */
     fun ensureDiskCacheLoadedAsync(context: Context) {
-        if (diskLoaded) return
+        if (diskLoadedDeferred.isCompleted) return
         val appCtx = context.applicationContext
         bgScope.launch {
             ensureDiskCacheLoaded(appCtx)
@@ -167,37 +248,80 @@ object CatalogCacheManager {
 
     /**
      * Loads persisted JSON cache from disk into RAM immediately if not yet loaded.
+     * Completes [diskLoadedDeferred] only AFTER JSON parsing finishes so concurrent callers
+     * never observe `isStale() == true` while disk cache is still being parsed.
      */
     fun ensureDiskCacheLoaded(context: Context) {
-        if (diskLoaded) return
-        synchronized(this) {
-            if (diskLoaded) return
-            diskLoaded = true
-            val file = File(context.applicationContext.filesDir, CACHE_FILE_NAME)
-            if (!file.exists()) return
-            runCatching {
-                val raw = file.readText(Charsets.UTF_8)
-                parseDiskCacheJson(raw)
+        if (diskLoadedDeferred.isCompleted) return
+        synchronized(diskLoadLock) {
+            if (diskLoadedDeferred.isCompleted) return
+            try {
+                val file = File(context.applicationContext.filesDir, CACHE_FILE_NAME)
+                if (file.exists()) {
+                    runCatching {
+                        val raw = file.readText(Charsets.UTF_8)
+                        parseDiskCacheJson(raw)
+                    }
+                }
+            } finally {
+                diskLoaded = true
+                diskLoadedDeferred.complete(Unit)
             }
         }
     }
 
     /**
-     * Triggers an asynchronous background refresh of Home + Movies + Series + PT-BR translations.
-     * Safe to call repeatedly; coalesces concurrent calls via [refreshMutex].
+     * Suspends until the initial disk cache load and JSON parse have fully completed.
+     */
+    suspend fun awaitDiskCacheLoaded(context: Context) {
+        if (diskLoadedDeferred.isCompleted) return
+        ensureDiskCacheLoadedAsync(context)
+        diskLoadedDeferred.await()
+    }
+
+    internal fun resetDiskLoadBarrierForTest() {
+        synchronized(diskLoadLock) {
+            diskLoaded = false
+            diskLoadedDeferred = CompletableDeferred()
+            lastFullRefreshMs = 0L
+            lastHomeRefreshMs = 0L
+            lastGenresRefreshMs = 0L
+        }
+    }
+
+    internal fun loadDiskFromRawForTest(raw: String) {
+        synchronized(diskLoadLock) {
+            try {
+                parseDiskCacheJson(raw)
+            } finally {
+                diskLoaded = true
+                diskLoadedDeferred.complete(Unit)
+            }
+        }
+    }
+
+    internal suspend fun awaitDiskLoadedBarrierForTest() {
+        diskLoadedDeferred.await()
+    }
+
+    /**
+     * Triggers an asynchronous background refresh of Home (fast, decoupled from genres)
+     * and Movies/Series + genres (in parallel/separate job).
+     * Always awaits disk cache parse before checking staleness.
      */
     fun triggerBackgroundRefresh(context: Context, force: Boolean = false) {
         val appCtx = context.applicationContext
-        if (!force && diskLoaded && !isStale() &&
+        if (!force && diskLoadedDeferred.isCompleted &&
+            !isStale() && !areGenresStale() &&
             _homeFlow.value != null && _moviesFlow.value != null && _seriesFlow.value != null
         ) {
             return
         }
         bgScope.launch {
-            ensureDiskCacheLoaded(appCtx)
-            if (!force && !isStale() &&
-                _homeFlow.value != null && _moviesFlow.value != null && _seriesFlow.value != null
-            ) {
+            awaitDiskCacheLoaded(appCtx)
+            val needHome = force || isStale() || _homeFlow.value == null
+            val needGenres = force || areGenresStale() || _moviesFlow.value == null || _seriesFlow.value == null
+            if (!needHome && !needGenres) {
                 return@launch
             }
             refreshAllInternal(appCtx, force)
@@ -220,36 +344,83 @@ object CatalogCacheManager {
     private suspend fun refreshAllInternal(appCtx: Context, force: Boolean) {
         if (!refreshMutex.tryLock()) return
         try {
-            if (!force && !isStale() && _homeFlow.value != null && _moviesFlow.value != null && _seriesFlow.value != null) {
+            val needHome = force || isStale() || _homeFlow.value == null
+            val needGenres = force || areGenresStale() || _moviesFlow.value == null || _seriesFlow.value == null
+            if (!needHome && !needGenres) {
                 return
             }
             val addons = WiHubConfigStore(appCtx).load().addons
 
-            // 1. Build Portuguese metadata indices first (fast: 4 requests in parallel)
+            // 1. Build Portuguese metadata indices first (bounded by individual 7s timeouts)
             val (ptMoviesBase, ptSeriesBase) = coroutineScope {
-                val mDef = async { addonClient.buildPortugueseIndex("movie") }
-                val sDef = async { addonClient.buildPortugueseIndex("series") }
+                val mDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        addonClient.buildPortugueseIndex("movie")
+                    }.orEmpty()
+                }
+                val sDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        addonClient.buildPortugueseIndex("series")
+                    }.orEmpty()
+                }
                 mDef.await() to sDef.await()
             }
             ptMoviesBase.values.forEach { putCachedMeta(it) }
             ptSeriesBase.values.forEach { putCachedMeta(it) }
 
-            // 2. PHASE 1 (FAST < 2s): Fetch the shared base catalogs ONCE (including IMDb Coming Soon)
-            //    and partition unreleased titles into the dedicated "Em breve" shelf
-            val (homeFast, moviesFast, seriesFast) = coroutineScope {
-                val popMDef = async { addonClient.fetchImdbPopular("movie", ptMoviesBase, limit = 22) }
-                val popSDef = async { addonClient.fetchImdbPopular("series", ptSeriesBase, limit = 22) }
-                val recMDef = async { addonClient.fetchRecentMerged(addons, "movie", limit = 22) }
-                val recSDef = async { addonClient.fetchRecentMerged(addons, "series", limit = 22) }
-                val yrMDef = async { addonClient.fetchImdbYearReleases("movie", ptMoviesBase, limit = 18) }
-                val yrSDef = async { addonClient.fetchImdbYearReleases("series", ptSeriesBase, limit = 18) }
-                val topMDef = async { addonClient.fetchImdbTopRated("movie", ptMoviesBase, limit = 18) }
-                val topSDef = async { addonClient.fetchImdbTopRated("series", ptSeriesBase, limit = 18) }
-                val upMDef = async { UpcomingCatalogClient.fetchUpcoming("movie", limit = 20) }
-                val upSDef = async { UpcomingCatalogClient.fetchUpcoming("series", limit = 20) }
-
-                val mGenresJob = async { fetchGenreShelves("movie", ptMoviesBase) }
-                val sGenresJob = async { fetchGenreShelves("series", ptSeriesBase) }
+            // 2. Fetch Home base catalogs in parallel with individual 7s per-source timeouts
+            //    (completely decoupled from the 13 genre catalogs!)
+            val base = coroutineScope {
+                val popMDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        addonClient.fetchImdbPopular("movie", ptMoviesBase, limit = 22)
+                    }.orEmpty()
+                }
+                val popSDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        addonClient.fetchImdbPopular("series", ptSeriesBase, limit = 22)
+                    }.orEmpty()
+                }
+                val recMDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        addonClient.fetchRecentMerged(addons, "movie", limit = 22)
+                    }.orEmpty()
+                }
+                val recSDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        addonClient.fetchRecentMerged(addons, "series", limit = 22)
+                    }.orEmpty()
+                }
+                val yrMDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        addonClient.fetchImdbYearReleases("movie", ptMoviesBase, limit = 18)
+                    }.orEmpty()
+                }
+                val yrSDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        addonClient.fetchImdbYearReleases("series", ptSeriesBase, limit = 18)
+                    }.orEmpty()
+                }
+                val topMDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        addonClient.fetchImdbTopRated("movie", ptMoviesBase, limit = 18)
+                    }.orEmpty()
+                }
+                val topSDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        addonClient.fetchImdbTopRated("series", ptSeriesBase, limit = 18)
+                    }.orEmpty()
+                }
+                val upMDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        UpcomingCatalogClient.fetchUpcoming("movie", limit = 20)
+                    }.orEmpty()
+                }
+                val upSDef = async {
+                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                        UpcomingCatalogClient.fetchUpcoming("series", limit = 20)
+                    }.orEmpty()
+                }
 
                 val nowMs = System.currentTimeMillis()
                 val (popMRel, popMUp) = CatalogAggregator.partitionByRelease(popMDef.await(), nowMs)
@@ -268,7 +439,7 @@ object CatalogCacheManager {
                     ptSeriesBase
                 ).take(20)
 
-                val base = SharedBaseCatalogs(
+                SharedBaseCatalogs(
                     popMovies = popMRel.take(18),
                     popSeries = popSRel.take(18),
                     recMovies = recMDef.await(),
@@ -280,59 +451,57 @@ object CatalogCacheManager {
                     upcomingMovies = mergedUpMovies,
                     upcomingSeries = mergedUpSeries
                 )
-                val h = buildHomeSnapshotFast(base)
-                val m = buildCatalogSnapshotFast("movie", base, mGenresJob.await())
-                val s = buildCatalogSnapshotFast("series", base, sGenresJob.await())
-                Triple(h, m, s)
-            }
-            if (homeFast != null) _homeFlow.value = homeFast
-            if (moviesFast != null) _moviesFlow.value = moviesFast
-            if (seriesFast != null) _seriesFlow.value = seriesFast
-
-            lastFullRefreshMs = System.currentTimeMillis()
-            val cacheFile = File(appCtx.filesDir, CACHE_FILE_NAME)
-            if (!cacheFile.exists()) {
-                saveDiskCache(appCtx)
             }
 
-            // 3. PHASE 2 (SILENT BACKGROUND): Translate English IMDb items to official PT-BR via FenixFlix /meta
-            // Emit updates ONLY if translations actually changed content (zero unnecessary UI flicker!)
-            if (homeFast != null) {
-                val homePt = translateHomeSnapshot(homeFast)
-                if (homePt.copy(updatedAtMs = 0L) != homeFast.copy(updatedAtMs = 0L)) {
-                    _homeFlow.value = homePt
+            // 3. Kick off genre / Movies & Series shelves in an independent job so Home NEVER waits for genres!
+            bgScope.launch {
+                refreshCatalogShelvesInternal(
+                    appCtx = appCtx,
+                    base = base,
+                    ptMoviesBase = ptMoviesBase,
+                    ptSeriesBase = ptSeriesBase,
+                    fetchGenres = needGenres
+                )
+            }
+
+            // 4. Build and publish ONE consolidated Home snapshot (max 2 emissions per boot: disk + 1 consolidated)
+            if (needHome) {
+                val prevHome = _homeFlow.value
+                val (homeConsolidated, anyFreshHomeShelf) = buildConsolidatedHomeSnapshot(base, prevHome)
+                if (homeConsolidated != null) {
+                    val changed = prevHome == null ||
+                        homeConsolidated.copy(updatedAtMs = 0L) != prevHome.copy(updatedAtMs = 0L)
+                    if (changed) {
+                        _homeFlow.value = homeConsolidated
+                    }
+                    if (anyFreshHomeShelf) {
+                        lastHomeRefreshMs = System.currentTimeMillis()
+                        saveDiskCache(appCtx)
+                    }
                 }
             }
-            if (moviesFast != null) {
-                val moviesPt = translateCatalogSnapshot(moviesFast)
-                if (moviesPt.copy(updatedAtMs = 0L) != moviesFast.copy(updatedAtMs = 0L)) {
-                    _moviesFlow.value = moviesPt
-                }
-            }
-            if (seriesFast != null) {
-                val seriesPt = translateCatalogSnapshot(seriesFast)
-                if (seriesPt.copy(updatedAtMs = 0L) != seriesFast.copy(updatedAtMs = 0L)) {
-                    _seriesFlow.value = seriesPt
-                }
-            }
-            saveDiskCache(appCtx)
         } finally {
             refreshMutex.unlock()
         }
     }
 
-    private suspend fun buildHomeSnapshotFast(base: SharedBaseCatalogs): HomeCatalogSnapshot? {
+    private suspend fun buildConsolidatedHomeSnapshot(
+        base: SharedBaseCatalogs,
+        prevHome: HomeCatalogSnapshot?
+    ): Pair<HomeCatalogSnapshot?, Boolean> {
         val yearNow = CatalogAggregator.currentYear()
+        val prevItems = collectHomeItems(prevHome)
+        val prevKeys = prevItems.map { metaKey(it.type, it.id) }.toHashSet()
 
-        val popMovies = applyCachedPtOnly(CatalogAggregator.deduplicate(base.popMovies).take(16))
-        val popSeries = applyCachedPtOnly(CatalogAggregator.deduplicate(base.popSeries).take(16))
-        val recMixed = applyCachedPtOnly(
+        val rawPopMovies = applyCachedPtOnly(CatalogAggregator.deduplicate(base.popMovies).take(16))
+        val rawPopSeries = applyCachedPtOnly(CatalogAggregator.deduplicate(base.popSeries).take(16))
+        val rawRecMixed = applyCachedPtOnly(
             CatalogAggregator.interleaveRoundRobin(
                 listOf(base.recMovies.take(14), base.recSeries.take(14)),
                 limit = 18
             )
         )
-        val yearReleases = applyCachedPtOnly(
+        val rawYearReleases = applyCachedPtOnly(
             CatalogAggregator.sortItems(
                 CatalogAggregator.deduplicate(
                     CatalogAggregator.interleaveRoundRobin(
@@ -343,7 +512,7 @@ object CatalogCacheManager {
                 MediaSortMode.IMDB_RATING
             ).take(16)
         )
-        val topRated = applyCachedPtOnly(
+        val rawTopRated = applyCachedPtOnly(
             CatalogAggregator.sortItems(
                 CatalogAggregator.deduplicate(
                     CatalogAggregator.interleaveRoundRobin(
@@ -354,38 +523,201 @@ object CatalogCacheManager {
                 MediaSortMode.IMDB_RATING
             ).take(16)
         )
-
-        val upcoming = applyCachedPtOnly(
+        val rawUpcoming = applyCachedPtOnly(
             CatalogAggregator.interleaveRoundRobin(
                 listOf(base.upcomingMovies.take(14), base.upcomingSeries.take(10)),
                 limit = 18
             )
         )
 
-        if (popMovies.isEmpty() && popSeries.isEmpty() && upcoming.isEmpty()) return null
+        val mergedPopMovies = mergeShelfStable(prevHome?.popularMovies.orEmpty(), rawPopMovies)
+        val mergedPopSeries = mergeShelfStable(prevHome?.popularSeries.orEmpty(), rawPopSeries)
+        val mergedRecMixed = mergeShelfStable(prevHome?.recentMixed.orEmpty(), rawRecMixed)
+        val mergedYearReleases = mergeShelfStable(prevHome?.yearReleases.orEmpty(), rawYearReleases)
+        val mergedTopRated = mergeShelfStable(prevHome?.topRated.orEmpty(), rawTopRated)
+        val mergedUpcoming = mergeShelfStable(prevHome?.upcoming.orEmpty(), rawUpcoming)
 
-        val heroCandidates = popMovies
+        val anyFreshShelf = rawPopMovies.isNotEmpty() || rawPopSeries.isNotEmpty() ||
+            rawRecMixed.isNotEmpty() || rawYearReleases.isNotEmpty() ||
+            rawTopRated.isNotEmpty() || rawUpcoming.isNotEmpty()
+
+        val stabPopMovies = stabilizeItems(prevItems, mergedPopMovies)
+        val stabPopSeries = stabilizeItems(prevItems, mergedPopSeries)
+        val stabRecMixed = stabilizeItems(prevItems, mergedRecMixed)
+        val stabYearReleases = stabilizeItems(prevItems, mergedYearReleases)
+        val stabTopRated = stabilizeItems(prevItems, mergedTopRated)
+        val stabUpcoming = stabilizeItems(prevItems, mergedUpcoming)
+
+        if (stabPopMovies.isEmpty() && stabPopSeries.isEmpty() && stabUpcoming.isEmpty() && stabRecMixed.isEmpty()) {
+            return null to false
+        }
+
+        // Choose hero synchronously without blocking shelf assembly
+        val heroCandidates = stabPopMovies
             .filter { it.id.startsWith("tt", ignoreCase = true) && !it.isUpcoming() }
             .take(8)
         val hourSlot = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val heroRaw = if (heroCandidates.isNotEmpty()) {
             heroCandidates[hourSlot % heroCandidates.size]
         } else {
-            (popMovies + popSeries).firstOrNull { !it.isUpcoming() } ?: (popMovies + popSeries).firstOrNull()
+            (stabPopMovies + stabPopSeries).firstOrNull { !it.isUpcoming() }
+                ?: (stabPopMovies + stabPopSeries).firstOrNull()
         }
-        val hero = heroRaw?.let { enrichSingleItemPortuguese(it) }
+        val heroStabilized = heroRaw?.let { candidate ->
+            val prevHero = prevHome?.hero
+            if (prevHero != null && metaKey(prevHero.type, prevHero.id) == metaKey(candidate.type, candidate.id)) {
+                stabilizeItems(listOf(prevHero), listOf(candidate)).first()
+            } else {
+                candidate
+            }
+        }
 
-        return HomeCatalogSnapshot(
-            hero = hero,
-            popularMovies = popMovies,
-            popularSeries = popSeries,
-            recentMixed = recMixed,
-            yearReleases = yearReleases,
-            topRated = topRated,
+        // Collect ONLY brand-new items (not already displayed) needing PT-BR translation
+        val newItemsToTranslate = LinkedHashMap<String, MediaItemSummary>()
+        val allNewCandidates = stabPopMovies + stabPopSeries + stabRecMixed + stabYearReleases + stabUpcoming + stabTopRated
+        for (item in allNewCandidates) {
+            val key = metaKey(item.type, item.id)
+            if (key in prevKeys) continue
+            if (!needsPortugueseNetworkFetch(item)) continue
+            if (!newItemsToTranslate.containsKey(key)) {
+                newItemsToTranslate[key] = item
+            }
+        }
+        val heroNeedsFetch = heroStabilized != null &&
+            metaKey(heroStabilized.type, heroStabilized.id) !in prevKeys &&
+            needsPortugueseNetworkFetch(heroStabilized)
+
+        // Translate ONLY new items (and new hero if needed) within a strict ~3s budget before emitting.
+        // Never blocks Home publication beyond TRANSLATE_BUDGET_MS!
+        var resolvedHero = heroStabilized
+        if (newItemsToTranslate.isNotEmpty() || heroNeedsFetch) {
+            withTimeoutOrNull(TRANSLATE_BUDGET_MS) {
+                coroutineScope {
+                    val heroJob = if (heroNeedsFetch && heroStabilized != null) {
+                        async { enrichSingleItemPortuguese(heroStabilized) }
+                    } else {
+                        null
+                    }
+                    val listJob = if (newItemsToTranslate.isNotEmpty()) {
+                        async { translateListToPortuguese(newItemsToTranslate.values.toList()) }
+                    } else {
+                        null
+                    }
+                    heroJob?.await()?.let { resolvedHero = it }
+                    listJob?.await()
+                }
+            }
+        }
+
+        // Apply any translations that completed within budget to NEW items while strictly preserving displayed items
+        fun finalizeShelf(items: List<MediaItemSummary>): List<MediaItemSummary> {
+            return items.map { item ->
+                val key = metaKey(item.type, item.id)
+                if (key in prevKeys) {
+                    item
+                } else {
+                    val cached = getCachedMeta(item.type, item.id)
+                    if (cached != null && cached.sourceManifestUrl.contains("fenixflix", ignoreCase = true)) {
+                        mergePreferPortuguese(item, cached)
+                    } else {
+                        item
+                    }
+                }
+            }
+        }
+
+        val finalHero = resolvedHero?.let { h ->
+            if (metaKey(h.type, h.id) in prevKeys) {
+                h
+            } else {
+                val cached = getCachedMeta(h.type, h.id)
+                if (cached != null && cached.sourceManifestUrl.contains("fenixflix", ignoreCase = true)) {
+                    mergePreferPortuguese(h, cached)
+                } else {
+                    h
+                }
+            }
+        }
+
+        val snapshot = HomeCatalogSnapshot(
+            hero = finalHero,
+            popularMovies = finalizeShelf(stabPopMovies),
+            popularSeries = finalizeShelf(stabPopSeries),
+            recentMixed = finalizeShelf(stabRecMixed),
+            yearReleases = finalizeShelf(stabYearReleases),
+            topRated = finalizeShelf(stabTopRated),
             yearLabel = yearNow,
             updatedAtMs = System.currentTimeMillis(),
-            upcoming = upcoming
+            upcoming = finalizeShelf(stabUpcoming)
         )
+        return snapshot to anyFreshShelf
+    }
+
+    private suspend fun refreshCatalogShelvesInternal(
+        appCtx: Context,
+        base: SharedBaseCatalogs,
+        ptMoviesBase: Map<String, MediaItemSummary>,
+        ptSeriesBase: Map<String, MediaItemSummary>,
+        fetchGenres: Boolean
+    ) {
+        if (!genresMutex.tryLock()) return
+        try {
+            val prevMovies = _moviesFlow.value
+            val prevSeries = _seriesFlow.value
+
+            val (movieGenres, seriesGenres) = if (fetchGenres) {
+                coroutineScope {
+                    val mJob = async { fetchGenreShelves("movie", ptMoviesBase) }
+                    val sJob = async { fetchGenreShelves("series", ptSeriesBase) }
+                    mJob.await() to sJob.await()
+                }
+            } else {
+                extractExistingGenreShelves(prevMovies) to extractExistingGenreShelves(prevSeries)
+            }
+
+            val moviesSnap = buildConsolidatedCatalogSnapshot("movie", base, movieGenres, prevMovies)
+            val seriesSnap = buildConsolidatedCatalogSnapshot("series", base, seriesGenres, prevSeries)
+
+            var updated = false
+            if (moviesSnap != null) {
+                val changed = prevMovies == null ||
+                    moviesSnap.copy(updatedAtMs = 0L) != prevMovies.copy(updatedAtMs = 0L)
+                if (changed) {
+                    _moviesFlow.value = moviesSnap
+                    updated = true
+                }
+            }
+            if (seriesSnap != null) {
+                val changed = prevSeries == null ||
+                    seriesSnap.copy(updatedAtMs = 0L) != prevSeries.copy(updatedAtMs = 0L)
+                if (changed) {
+                    _seriesFlow.value = seriesSnap
+                    updated = true
+                }
+            }
+
+            val now = System.currentTimeMillis()
+            if (fetchGenres && (movieGenres.isNotEmpty() || seriesGenres.isNotEmpty())) {
+                lastGenresRefreshMs = now
+            }
+            lastFullRefreshMs = now
+            if (updated || !File(appCtx.filesDir, CACHE_FILE_NAME).exists()) {
+                saveDiskCache(appCtx)
+            }
+        } finally {
+            genresMutex.unlock()
+        }
+    }
+
+    private fun extractExistingGenreShelves(snap: MediaCatalogSnapshot?): List<CachedShelf> {
+        if (snap == null) return emptyList()
+        return snap.shelves.filter { shelf ->
+            shelf.title != "Populares no IMDb" &&
+                !shelf.title.startsWith("Lançamentos de ") &&
+                shelf.title != "Recém-adicionados" &&
+                shelf.title != "Em breve" &&
+                shelf.title != "Mais bem avaliados (IMDb)"
+        }
     }
 
     private suspend fun fetchGenreShelves(
@@ -415,7 +747,9 @@ object CatalogCacheManager {
         }
         val genreDefs = genreSpecs.map { (labelPt, apiGenre) ->
             labelPt to async {
-                val raw = addonClient.fetchGenreCatalog(type, apiGenre, limit = 20)
+                val raw = withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                    addonClient.fetchGenreCatalog(type, apiGenre, limit = 20)
+                }.orEmpty()
                 val releasedOnly = raw.filter { !it.isUpcoming() }.take(18)
                 CatalogAggregator.enrichWithPortuguese(releasedOnly, ptBase)
             }
@@ -428,38 +762,113 @@ object CatalogCacheManager {
         shelves
     }
 
-    private fun buildCatalogSnapshotFast(
+    private suspend fun buildConsolidatedCatalogSnapshot(
         type: String,
         base: SharedBaseCatalogs,
-        genreShelves: List<CachedShelf>
+        genreShelves: List<CachedShelf>,
+        prevSnap: MediaCatalogSnapshot?
     ): MediaCatalogSnapshot? {
         val isSeries = type == "series"
         val yearNow = CatalogAggregator.currentYear()
+        val prevShelfByTitle = prevSnap?.shelves?.associateBy { it.title }.orEmpty()
+        val prevAllItems = prevSnap?.shelves?.flatMap { it.items }.orEmpty()
+        val prevKeys = prevAllItems.map { metaKey(it.type, it.id) }.toHashSet()
 
-        val shelves = mutableListOf<CachedShelf>()
-        val pop = applyCachedPtOnly(if (isSeries) base.popSeries else base.popMovies)
-        if (pop.isNotEmpty()) shelves.add(CachedShelf("Populares no IMDb", pop))
+        val assembled = mutableListOf<CachedShelf>()
 
-        val yearList = applyCachedPtOnly(if (isSeries) base.yearSeries else base.yearMovies)
-        if (yearList.isNotEmpty()) shelves.add(CachedShelf("Lançamentos de $yearNow", yearList, showRankBadges = true))
+        fun addStableShelf(title: String, raw: List<MediaItemSummary>, showRankBadges: Boolean = false) {
+            val prevItems = prevShelfByTitle[title]?.items.orEmpty()
+            val merged = mergeShelfStable(prevItems, applyCachedPtOnly(raw))
+            val stabilized = stabilizeItems(prevAllItems, merged)
+            if (stabilized.isNotEmpty()) {
+                assembled.add(CachedShelf(title, stabilized, showRankBadges))
+            }
+        }
 
-        val rec = applyCachedPtOnly(if (isSeries) base.recSeries else base.recMovies)
-        if (rec.isNotEmpty()) shelves.add(CachedShelf("Recém-adicionados", rec))
+        addStableShelf("Populares no IMDb", if (isSeries) base.popSeries else base.popMovies)
+        addStableShelf("Lançamentos de $yearNow", if (isSeries) base.yearSeries else base.yearMovies, showRankBadges = true)
+        addStableShelf("Recém-adicionados", if (isSeries) base.recSeries else base.recMovies)
+        addStableShelf("Em breve", if (isSeries) base.upcomingSeries else base.upcomingMovies)
+        addStableShelf("Mais bem avaliados (IMDb)", if (isSeries) base.topSeries else base.topMovies)
 
-        val upcoming = applyCachedPtOnly(if (isSeries) base.upcomingSeries else base.upcomingMovies)
-        if (upcoming.isNotEmpty()) shelves.add(CachedShelf("Em breve", upcoming))
+        val addedTitles = assembled.map { it.title }.toHashSet()
+        genreShelves.forEach { g ->
+            addStableShelf(g.title, g.items, g.showRankBadges)
+            addedTitles.add(g.title)
+        }
+        // Preserve previously cached genre shelves if a genre source timed out completely
+        prevSnap?.shelves?.forEach { old ->
+            if (old.title !in addedTitles && old.items.isNotEmpty()) {
+                assembled.add(old)
+            }
+        }
 
-        val top = applyCachedPtOnly(if (isSeries) base.topSeries else base.topMovies)
-        if (top.isNotEmpty()) shelves.add(CachedShelf("Mais bem avaliados (IMDb)", top))
+        if (assembled.isEmpty()) return null
 
-        shelves.addAll(genreShelves)
+        // Translate only brand-new items from the first 2 primary shelves within a bounded budget
+        val newItemsToTranslate = LinkedHashMap<String, MediaItemSummary>()
+        assembled.take(2).forEach { shelf ->
+            shelf.items.forEach { item ->
+                val key = metaKey(item.type, item.id)
+                if (key !in prevKeys && needsPortugueseNetworkFetch(item) && !newItemsToTranslate.containsKey(key)) {
+                    newItemsToTranslate[key] = item
+                }
+            }
+        }
+        if (newItemsToTranslate.isNotEmpty()) {
+            withTimeoutOrNull(TRANSLATE_BUDGET_MS) {
+                translateListToPortuguese(newItemsToTranslate.values.toList())
+            }
+        }
 
-        if (shelves.isEmpty()) return null
+        val finalizedShelves = assembled.map { shelf ->
+            shelf.copy(
+                items = shelf.items.map { item ->
+                    val key = metaKey(item.type, item.id)
+                    if (key in prevKeys) {
+                        item
+                    } else {
+                        val cached = getCachedMeta(item.type, item.id)
+                        if (cached != null && cached.sourceManifestUrl.contains("fenixflix", ignoreCase = true)) {
+                            mergePreferPortuguese(item, cached)
+                        } else {
+                            item
+                        }
+                    }
+                }
+            )
+        }
+
         return MediaCatalogSnapshot(
             mediaType = type,
-            shelves = shelves,
+            shelves = finalizedShelves,
             updatedAtMs = System.currentTimeMillis()
         )
+    }
+
+    private fun collectHomeItems(snap: HomeCatalogSnapshot?): List<MediaItemSummary> {
+        if (snap == null) return emptyList()
+        val list = ArrayList<MediaItemSummary>()
+        snap.hero?.let { list.add(it) }
+        list.addAll(snap.popularMovies)
+        list.addAll(snap.popularSeries)
+        list.addAll(snap.recentMixed)
+        list.addAll(snap.yearReleases)
+        list.addAll(snap.upcoming)
+        list.addAll(snap.topRated)
+        return list
+    }
+
+    private fun needsPortugueseNetworkFetch(item: MediaItemSummary): Boolean {
+        if (!item.id.startsWith("tt", ignoreCase = true)) return false
+        if (item.sourceManifestUrl.contains("fenixflix", ignoreCase = true) && item.description.isNotBlank()) {
+            return false
+        }
+        val cached = getCachedMeta(item.type, item.id)
+        if (cached != null && cached.sourceManifestUrl.contains("fenixflix", ignoreCase = true)) {
+            return false
+        }
+        return !isNegativelyCached(item.type, item.id)
     }
 
     private fun applyCachedPtOnly(items: List<MediaItemSummary>): List<MediaItemSummary> {
@@ -473,46 +882,15 @@ object CatalogCacheManager {
         }
     }
 
-    private suspend fun translateHomeSnapshot(snap: HomeCatalogSnapshot): HomeCatalogSnapshot = coroutineScope {
-        val popM = async { translateListToPortuguese(snap.popularMovies) }
-        val popS = async { translateListToPortuguese(snap.popularSeries) }
-        val rec = async { translateListToPortuguese(snap.recentMixed) }
-        val yr = async { translateListToPortuguese(snap.yearReleases) }
-        val up = async { translateListToPortuguese(snap.upcoming) }
-        val top = async { translateListToPortuguese(snap.topRated) }
-        snap.copy(
-            popularMovies = popM.await(),
-            popularSeries = popS.await(),
-            recentMixed = rec.await(),
-            yearReleases = yr.await(),
-            upcoming = up.await(),
-            topRated = top.await(),
-            updatedAtMs = System.currentTimeMillis()
-        )
-    }
-
-    private suspend fun translateCatalogSnapshot(snap: MediaCatalogSnapshot): MediaCatalogSnapshot {
-        // Prioritize translating the first 5 primary shelves (Populares, Lançamentos, Recentes, Em breve, Top IMDb)
-        // plus top 10 items of each genre shelf to keep total network traffic lean on TV
-        val updatedShelves = snap.shelves.mapIndexed { idx, shelf ->
-            val limitTranslate = if (idx < 5) shelf.items.size else 10
-            val head = translateListToPortuguese(shelf.items.take(limitTranslate))
-            val tail = applyCachedPtOnly(shelf.items.drop(limitTranslate))
-            shelf.copy(items = head + tail)
-        }
-        return snap.copy(shelves = updatedShelves, updatedAtMs = System.currentTimeMillis())
-    }
-
     /**
      * Translates a list of IMDb items to PT-BR in parallel using FenixFlix /meta (bounded by Semaphore),
-     * caching every resolved item so subsequent loads are instantaneous.
+     * skipping unnecessary Cinemeta episode fallbacks, and caching every resolved item.
      */
     suspend fun translateListToPortuguese(items: List<MediaItemSummary>): List<MediaItemSummary> = coroutineScope {
         if (items.isEmpty()) return@coroutineScope emptyList()
         items.map { item ->
             async {
                 if (!item.id.startsWith("tt", ignoreCase = true)) return@async item
-                // Already from FenixFlix with PT-BR title & synopsis? Cache and keep!
                 if (item.sourceManifestUrl.contains("fenixflix", ignoreCase = true) && item.description.isNotBlank()) {
                     putCachedMeta(item)
                     return@async item
@@ -526,7 +904,12 @@ object CatalogCacheManager {
                 }
                 metaSemaphore.withPermit {
                     if (isNegativelyCached(item.type, item.id)) return@withPermit item
-                    val details = addonClient.fetchMeta(item.type, item.id, AddonCatalogClient.FENIXFLIX_MANIFEST)
+                    val details = addonClient.fetchMeta(
+                        type = item.type,
+                        mediaId = item.id,
+                        manifestUrl = AddonCatalogClient.FENIXFLIX_MANIFEST,
+                        skipCinemetaEpisodeFallback = true
+                    )
                     val ptSummary = details?.summary
                     if (ptSummary != null && ptSummary.sourceManifestUrl.contains("fenixflix", ignoreCase = true)) {
                         val merged = mergePreferPortuguese(item, ptSummary)
@@ -560,7 +943,12 @@ object CatalogCacheManager {
             } else {
                 AddonCatalogClient.FENIXFLIX_MANIFEST
             }
-            val details = addonClient.fetchMeta(item.type, item.id, manifest)
+            val details = addonClient.fetchMeta(
+                type = item.type,
+                mediaId = item.id,
+                manifestUrl = manifest,
+                skipCinemetaEpisodeFallback = true
+            )
             val fetched = details?.summary
             if (fetched == null) {
                 if (useFenixDefault) markNegativeMeta(item.type, item.id)
@@ -633,6 +1021,8 @@ object CatalogCacheManager {
     internal fun serializeDiskCacheJson(): String {
         val root = JSONObject()
         root.put("lastFullRefreshMs", lastFullRefreshMs)
+        root.put("lastHomeRefreshMs", lastHomeRefreshMs)
+        root.put("lastGenresRefreshMs", lastGenresRefreshMs)
         _homeFlow.value?.let { h ->
             root.put("home", JSONObject().apply {
                 h.hero?.let { put("hero", itemToJson(it)) }
@@ -653,7 +1043,17 @@ object CatalogCacheManager {
 
     internal fun parseDiskCacheJson(raw: String) {
         val root = JSONObject(raw)
-        lastFullRefreshMs = root.optLong("lastFullRefreshMs", 0L)
+        val fullTs = root.optLong("lastFullRefreshMs", 0L)
+        lastFullRefreshMs = fullTs
+        lastHomeRefreshMs = root.optLong("lastHomeRefreshMs", fullTs)
+        lastGenresRefreshMs = root.optLong("lastGenresRefreshMs", fullTs)
+
+        fun cacheIfPt(item: MediaItemSummary) {
+            if (item.sourceManifestUrl.contains("fenixflix", ignoreCase = true)) {
+                putCachedMeta(item)
+            }
+        }
+
         root.optJSONObject("home")?.let { h ->
             val snap = HomeCatalogSnapshot(
                 hero = h.optJSONObject("hero")?.let { itemFromJson(it) },
@@ -669,22 +1069,22 @@ object CatalogCacheManager {
             if (snap.isNotEmpty()) {
                 _homeFlow.value = snap
                 (snap.popularMovies + snap.popularSeries + snap.recentMixed + snap.yearReleases + snap.upcoming + snap.topRated)
-                    .forEach { putCachedMeta(it) }
-                snap.hero?.let { putCachedMeta(it) }
+                    .forEach(::cacheIfPt)
+                snap.hero?.let(::cacheIfPt)
             }
         }
         root.optJSONObject("movies")?.let { m ->
             val snap = catalogFromJson(m, "movie")
             if (snap.isNotEmpty()) {
                 _moviesFlow.value = snap
-                snap.shelves.forEach { s -> s.items.forEach { putCachedMeta(it) } }
+                snap.shelves.forEach { s -> s.items.forEach(::cacheIfPt) }
             }
         }
         root.optJSONObject("series")?.let { s ->
             val snap = catalogFromJson(s, "series")
             if (snap.isNotEmpty()) {
                 _seriesFlow.value = snap
-                snap.shelves.forEach { sh -> sh.items.forEach { putCachedMeta(it) } }
+                snap.shelves.forEach { sh -> sh.items.forEach(::cacheIfPt) }
             }
         }
     }
