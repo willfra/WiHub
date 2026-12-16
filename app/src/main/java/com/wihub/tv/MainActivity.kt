@@ -38,7 +38,6 @@ import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -1997,7 +1996,6 @@ class MainActivity : WiHubBaseActivity() {
         )
         continueRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
         continueRecycler.itemAnimator = null
-        continueRecycler.setHasFixedSize(true)
         continueRecycler.adapter = continueAdapter
 
         val onPosterLongClick: (MediaItemSummary, View) -> Unit = { summary, anchor ->
@@ -2047,7 +2045,6 @@ class MainActivity : WiHubBaseActivity() {
         fun configurePosterShelf(rv: RecyclerView, adapter: PosterCatalogAdapter) {
             rv.layoutManager = AlignedTvLinearLayoutManager(this)
             rv.itemAnimator = null
-            rv.setHasFixedSize(true)
             rv.setRecycledViewPool(sharedPosterPool)
             rv.adapter = adapter
         }
@@ -2119,7 +2116,6 @@ class MainActivity : WiHubBaseActivity() {
         )
         liveNowRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
         liveNowRecycler.itemAnimator = null
-        liveNowRecycler.setHasFixedSize(true)
         liveNowRecycler.adapter = liveNowAdapter
 
         popoverInputsAdapter = InputsAdapter(matchParentWidth = true) { input ->
@@ -2265,14 +2261,13 @@ class MainActivity : WiHubBaseActivity() {
 
     private fun observeWatchProgressChanges() {
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                WatchProgressDatabase.dataVersionFlow.collect { version ->
-                    if (!readyContinue || version != lastWatchDataVersion) {
-                        lastWatchDataVersion = version
-                        refreshContinueRow()
-                        readyContinue = true
-                        checkSplashReadiness()
-                    }
+            WatchProgressDatabase.dataVersionFlow.collect { version ->
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@collect
+                if (!readyContinue || version != lastWatchDataVersion) {
+                    lastWatchDataVersion = version
+                    refreshContinueRow()
+                    readyContinue = true
+                    checkSplashReadiness()
                 }
             }
         }
