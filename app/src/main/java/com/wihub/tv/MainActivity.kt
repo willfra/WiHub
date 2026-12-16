@@ -8,15 +8,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.Rect
 import android.graphics.Typeface
 import android.media.tv.TvInputInfo
-import android.net.Uri
 import android.os.Bundle
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -39,6 +36,9 @@ import androidx.core.view.doOnPreDraw
 import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -74,6 +74,8 @@ import com.wihub.tv.iptv.IptvRepository
 import com.wihub.tv.player.PlayerActivity
 import com.wihub.tv.setup.SetupServerActivity
 import com.wihub.tv.setup.SetupServerManager
+import com.wihub.tv.ui.AlignedTvLinearLayoutManager
+import com.wihub.tv.ui.AllAppsActivity
 import com.wihub.tv.ui.AppsAdapter
 import com.wihub.tv.ui.CatalogActivity
 import com.wihub.tv.ui.ContinueWatchingAdapter
@@ -94,6 +96,7 @@ import com.wihub.tv.ui.RoundedOutline
 import com.wihub.tv.ui.SearchActivity
 import com.wihub.tv.ui.SidebarAnimator
 import com.wihub.tv.ui.SmartDevicesAdapter
+import com.wihub.tv.ui.TvFocusRows
 import com.wihub.tv.ui.UserAreaActivity
 import com.wihub.tv.ui.WiHubBaseActivity
 import java.util.Calendar
@@ -109,6 +112,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import kotlin.math.min
 
 class MainActivity : WiHubBaseActivity() {
 
@@ -124,17 +128,17 @@ class MainActivity : WiHubBaseActivity() {
     private lateinit var wallpaperView: ImageView
     private lateinit var acrylicBackdropLayer: View
     private lateinit var acrylicBlurWallpaperView: ImageView
-    private lateinit var topBar: View
+    private lateinit var topBar: ViewGroup
     private lateinit var brandLogoPersistent: View
     private lateinit var brandLogoText: View
-    private lateinit var hubSidebar: View
+    private lateinit var hubSidebar: ViewGroup
     private lateinit var homeScroll: HomeScrollView
-    private lateinit var firstFoldContainer: View
+    private lateinit var firstFoldContainer: ViewGroup
     private lateinit var bottomDockRow: View
     private lateinit var btnQuickLiveTv: View
     private lateinit var btnQuickInputs: View
     private lateinit var btnQuickInputsLabel: View
-    private lateinit var hubPageContainer: View
+    private lateinit var hubPageContainer: ViewGroup
     private lateinit var homeGraceBanner: View
     private lateinit var hubRowsContainer: View
     private lateinit var scrollHintIcon: ImageView
@@ -191,6 +195,7 @@ class MainActivity : WiHubBaseActivity() {
     private lateinit var appActionsPopover: View
     private lateinit var appActionsTitle: TextView
     private lateinit var optAppReorder: TextView
+    private lateinit var optAppHide: TextView
     private lateinit var optAppUninstall: TextView
     private lateinit var reorderHintBanner: View
     private lateinit var btnTopSettings: ImageButton
@@ -259,21 +264,35 @@ class MainActivity : WiHubBaseActivity() {
     private var isResumedState: Boolean = false
     private var isSidebarExpanded: Boolean = false
     private var initialFocusAssigned: Boolean = false
-    private var lastHubFocusView: View? = null
+    private var lastHubFocusTarget: HubFocusTarget? = null
     private var lastFocusedSectionId: Int = -1
+
+    private data class HubFocusTarget(
+        val rowId: Int,
+        val itemId: String? = null
+    )
 
     private var currentConfig: WiHubConfig = WiHubConfig()
     private var loadedWallpaperKey: String? = null
     private var featuredMedia: MediaItemSummary? = null
+    private var boundHeroId: String? = null
+    private var boundHeroLogoUrl: String = ""
+    private var boundHeroBackdropUrl: String = ""
     private var loadJob: Job? = null
     private var smartScanJob: Job? = null
+    private var bootIptvSyncJob: Job? = null
     private val wakingConsoleIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var appsDirty: Boolean = true
+    private var allLoadedApps: List<InstalledApp> = emptyList()
     private var lastLoadedHiddenPackages: Set<String>? = null
+    private var lastLoadedUserHidden: Set<String>? = null
     private var lastLoadedAppOrder: List<String>? = null
     private var lastWatchDataVersion: Long = -1L
     private var lastBadgeDataVersion: Long = -1L
     private var hasInitialLiveLoaded: Boolean = false
+    private var bootIptvSyncStarted: Boolean = false
+    private var bootIptvSyncCompleted: Boolean = false
+    private var splashDismissedAtMs: Long = 0L
     private var lastLiveNowSyncCheckMs: Long = 0L
 
     private val smartPollHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -299,6 +318,41 @@ class MainActivity : WiHubBaseActivity() {
     private val packageChangeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             appsDirty = true
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_PACKAGE_REMOVED &&
+                !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+            ) {
+                val removedPkg = intent.data?.schemeSpecificPart?.trim().orEmpty()
+                if (removedPkg.isNotEmpty()) {
+                    cleanupRemovedPackage(removedPkg)
+                    return
+                }
+            }
+            if (isResumedState) {
+                refreshAll()
+            }
+        }
+    }
+
+    private fun cleanupRemovedPackage(removedPkg: String) {
+        uiScope.launch {
+            val cleanedCfg = withContext(Dispatchers.IO) {
+                val cfg = configStore.load()
+                if (removedPkg in cfg.userHiddenApps || removedPkg in cfg.appOrder) {
+                    cfg.copy(
+                        userHiddenApps = cfg.userHiddenApps.filterNot { it == removedPkg },
+                        appOrder = cfg.appOrder.filterNot { it == removedPkg }
+                    ).also { configStore.save(it) }
+                } else {
+                    null
+                }
+            }
+            if (cleanedCfg != null && !isFinishing && !isDestroyed) {
+                currentConfig = cleanedCfg
+            }
+            if (!isFinishing && !isDestroyed && isResumedState) {
+                refreshAll()
+            }
         }
     }
 
@@ -310,8 +364,10 @@ class MainActivity : WiHubBaseActivity() {
                 // Debounce rapid boot/wake broadcast bursts so launcher never reloads 3x-4x
                 if (now - lastWakeRefreshMs < 90_000L) return
                 lastWakeRefreshMs = now
-                CatalogCacheManager.triggerBackgroundRefresh(this@MainActivity, force = true)
-                uiScope.launch { syncAndLoadLiveNow() }
+                CatalogCacheManager.triggerBackgroundRefresh(this@MainActivity, force = false)
+                if (bootIptvSyncCompleted) {
+                    uiScope.launch { syncAndLoadLiveNow() }
+                }
             }
         }
     }
@@ -357,6 +413,7 @@ class MainActivity : WiHubBaseActivity() {
 
         // Immediately bind disk-cached Home snapshot (0ms) and observe background refreshes
         observeCachedHome()
+        observeWatchProgressChanges()
         observeBillingState()
 
         // Register TV wake-from-suspend listener (ACTION_SCREEN_ON / ACTION_USER_PRESENT)
@@ -480,6 +537,7 @@ class MainActivity : WiHubBaseActivity() {
         scrollHintAnimator?.cancel()
         sidebarWidthAnimator?.cancel()
         splashAnimJob?.cancel()
+        bootIptvSyncJob?.cancel()
         homeScroll.cancelScrollAnimation()
         uiScope.cancel()
         super.onDestroy()
@@ -555,97 +613,178 @@ class MainActivity : WiHubBaseActivity() {
             if (focused != null) {
                 // Sidebar <-> Hub horizontal navigation
                 if (isDescendantOf(focused, hubSidebar)) {
-                    if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        setSidebarExpanded(false)
-                        val target = lastHubFocusView?.takeIf { it.isShown } ?: btnHeroWatch
-                        target.requestFocus()
-                        return true
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            restoreHubFocusFromSidebar()
+                            return true
+                        }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> return true
+                        KeyEvent.KEYCODE_DPAD_UP -> if (focused === sideSearch) return true
+                        KeyEvent.KEYCODE_DPAD_DOWN -> if (focused === sideProfile) return true
                     }
-                    // Let UP/DOWN navigate naturally inside sidebar
                     return super.dispatchKeyEvent(event)
                 }
 
-                // Top Dock: Continuar assistindo (scroll) <-> Assista agora (fixed right)
-                if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    if (focused === watchNowCard) return true
-                    val rvContinue = findParentRecycler(focused)
-                    if (rvContinue === continueRecycler) {
-                        val pos = rvContinue.findContainingViewHolder(focused)?.bindingAdapterPosition ?: -1
-                        val count = rvContinue.adapter?.itemCount ?: 0
-                        if (pos >= 0 && pos >= count - 1) {
-                            if (watchNowBlock.visibility == View.VISIBLE) {
-                                watchNowCard.requestFocus()
+                // Top Bar (Page 1): contain LEFT/RIGHT/UP strictly inside topBar
+                if (isDescendantOf(focused, topBar)) {
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_LEFT,
+                        KeyEvent.KEYCODE_DPAD_RIGHT,
+                        KeyEvent.KEYCODE_DPAD_UP -> return true
+                        KeyEvent.KEYCODE_DPAD_DOWN -> return handleVerticalMove(down = true)
+                    }
+                    return super.dispatchKeyEvent(event)
+                }
+
+                // Top Dock (Page 1): Continuar assistindo (scroll) <-> Assista agora (fixed right)
+                if (isDescendantOf(focused, continueSection)) {
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (focused === watchNowCard) return true
+                            val rvContinue = findParentRecycler(focused)
+                            if (rvContinue === continueRecycler) {
+                                val pos = TvFocusRows.safeAdapterPosition(rvContinue, focused)
+                                val count = rvContinue.adapter?.itemCount ?: 0
+                                if (pos == RecyclerView.NO_POSITION) return true
+                                if (pos >= count - 1) {
+                                    if (watchNowBlock.visibility == View.VISIBLE) {
+                                        watchNowCard.requestFocus()
+                                    }
+                                    return true
+                                }
                             }
-                            return true
                         }
-                    }
-                }
-                if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && focused === watchNowCard) {
-                    if (continueBlock.visibility == View.VISIBLE && continueAdapter.itemCount > 0) {
-                        val lastIdx = continueAdapter.itemCount - 1
-                        val target = continueRecycler.findViewHolderForAdapterPosition(lastIdx)?.itemView
-                            ?: continueRecycler.getChildAt(continueRecycler.childCount - 1)
-                        target?.requestFocus()
-                    }
-                    return true
-                }
-
-                // Page 1 Quick Access (Entradas / HDMI cards) <-> Seus apps seamless horizontal navigation!
-                if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    if (focused === btnQuickInputs) {
-                        if (smartDevicesRecycler.visibility == View.VISIBLE && smartDevicesAdapter.itemCount > 0) {
-                            (smartDevicesRecycler.findViewHolderForAdapterPosition(0)?.itemView
-                                ?: smartDevicesRecycler.getChildAt(0))?.requestFocus()
-                            return true
-                        }
-                        focusFirstAppCard()
-                        return true
-                    }
-                    val rvRight = findParentRecycler(focused)
-                    if (rvRight === smartDevicesRecycler) {
-                        val pos = rvRight.findContainingViewHolder(focused)?.bindingAdapterPosition ?: -1
-                        val count = rvRight.adapter?.itemCount ?: 0
-                        if (pos >= 0 && pos >= count - 1) {
-                            focusFirstAppCard()
-                            return true
-                        }
-                    }
-                }
-                if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    val rvLeft = findParentRecycler(focused)
-                    if (rvLeft === appsRecycler) {
-                        val pos = rvLeft.findContainingViewHolder(focused)?.bindingAdapterPosition ?: -1
-                        if (pos == 0) {
-                            if (smartDevicesRecycler.visibility == View.VISIBLE && smartDevicesAdapter.itemCount > 0) {
-                                val lastIdx = smartDevicesAdapter.itemCount - 1
-                                (smartDevicesRecycler.findViewHolderForAdapterPosition(lastIdx)?.itemView
-                                    ?: smartDevicesRecycler.getChildAt(smartDevicesRecycler.childCount - 1))
-                                    ?.requestFocus()
-                            } else {
-                                btnQuickInputs.requestFocus()
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            if (focused === watchNowCard) {
+                                if (continueBlock.visibility == View.VISIBLE && continueAdapter.itemCount > 0) {
+                                    focusLastContinueCard()
+                                }
+                                return true
                             }
-                            return true
+                            val rvContinue = findParentRecycler(focused)
+                            if (rvContinue === continueRecycler) {
+                                val pos = TvFocusRows.safeAdapterPosition(rvContinue, focused)
+                                if (pos == RecyclerView.NO_POSITION || pos <= 0) {
+                                    return true
+                                }
+                            }
                         }
                     }
                 }
 
-                // LEFT from Page 2 left edge opens Sidebar
-                if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && isHubPageActive) {
-                    if (shouldOpenSidebarOnLeft(focused)) {
-                        lastHubFocusView = focused
-                        sideHome.requestFocus()
-                        return true
+                // Bottom Dock (Page 1): btnQuickLiveTv <-> btnQuickInputs <-> smartDevices <-> appsRecycler
+                // Strictly clamp BOTH edges so FocusFinder NEVER jumps into Page 2 cards!
+                if (isDescendantOf(focused, bottomDockRow)) {
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            when {
+                                focused === btnQuickLiveTv -> {
+                                    btnQuickInputs.requestFocus()
+                                    return true
+                                }
+                                focused === btnQuickInputs -> {
+                                    focusFirstSmartDeviceOrApps()
+                                    return true
+                                }
+                                else -> {
+                                    val rvRight = findParentRecycler(focused)
+                                    if (rvRight === smartDevicesRecycler) {
+                                        val pos = TvFocusRows.safeAdapterPosition(rvRight, focused)
+                                        val count = rvRight.adapter?.itemCount ?: 0
+                                        if (pos == RecyclerView.NO_POSITION) return true
+                                        if (pos >= count - 1) {
+                                            focusFirstAppCard()
+                                            return true
+                                        }
+                                    } else if (rvRight === appsRecycler) {
+                                        val pos = TvFocusRows.safeAdapterPosition(rvRight, focused)
+                                        val count = rvRight.adapter?.itemCount ?: 0
+                                        if (pos == RecyclerView.NO_POSITION || pos >= count - 1) {
+                                            return true
+                                        }
+                                    } else {
+                                        return true
+                                    }
+                                }
+                            }
+                        }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            when {
+                                focused === btnQuickLiveTv -> return true
+                                focused === btnQuickInputs -> {
+                                    btnQuickLiveTv.requestFocus()
+                                    return true
+                                }
+                                else -> {
+                                    val rvLeft = findParentRecycler(focused)
+                                    if (rvLeft === smartDevicesRecycler) {
+                                        val pos = TvFocusRows.safeAdapterPosition(rvLeft, focused)
+                                        if (pos == RecyclerView.NO_POSITION) return true
+                                        if (pos <= 0) {
+                                            btnQuickInputs.requestFocus()
+                                            return true
+                                        }
+                                    } else if (rvLeft === appsRecycler) {
+                                        val pos = TvFocusRows.safeAdapterPosition(rvLeft, focused)
+                                        if (pos == RecyclerView.NO_POSITION) return true
+                                        if (pos <= 0) {
+                                            focusSmartDevicesLastOrInputs()
+                                            return true
+                                        }
+                                    } else {
+                                        return true
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Strictly clamp DPAD_RIGHT at the end of any horizontal row — NEVER jump to another list!
-                if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    val rv = findParentRecycler(focused)
-                    if (rv != null && rv !== popoverInputsRecycler && rv !== smartDevicesRecycler) {
-                        val pos = rv.findContainingViewHolder(focused)?.bindingAdapterPosition ?: -1
-                        val count = rv.adapter?.itemCount ?: 0
-                        if (pos >= 0 && pos >= count - 1) {
-                            return true
+                // Page 2 horizontal containment & Sidebar entry on left edge
+                if (isDescendantOf(focused, hubPageContainer)) {
+                    when {
+                        isDescendantOf(focused, homeGraceBanner) -> {
+                            if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                                openSidebarFromHub(focused)
+                                return true
+                            }
+                            if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return true
+                        }
+                        focused === btnHeroWatch -> {
+                            if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                                openSidebarFromHub(focused)
+                                return true
+                            }
+                            if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                                if (btnHeroDetails.isShown) btnHeroDetails.requestFocus()
+                                return true
+                            }
+                        }
+                        focused === btnHeroDetails -> {
+                            if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                                btnHeroWatch.requestFocus()
+                                return true
+                            }
+                            if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return true
+                        }
+                        else -> {
+                            val rvHub = findParentRecycler(focused)
+                            if (rvHub != null && isHubShelfRecycler(rvHub)) {
+                                if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                                    val pos = TvFocusRows.safeAdapterPosition(rvHub, focused)
+                                    if (pos == RecyclerView.NO_POSITION) return true
+                                    if (pos <= 0) {
+                                        openSidebarFromHub(focused)
+                                        return true
+                                    }
+                                } else if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                                    val pos = TvFocusRows.safeAdapterPosition(rvHub, focused)
+                                    val count = rvHub.adapter?.itemCount ?: 0
+                                    if (pos == RecyclerView.NO_POSITION || pos >= count - 1) {
+                                        return true
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -662,16 +801,140 @@ class MainActivity : WiHubBaseActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun shouldOpenSidebarOnLeft(focused: View): Boolean {
-        if (focused === btnHeroWatch) return true
-        val rv = findParentRecycler(focused) ?: return false
-        if (rv === popularRecycler || rv === seriesRecycler || rv === recommendedRecycler ||
-            rv === yearReleasesRecycler || rv === upcomingRecycler || rv === topRatedRecycler || rv === liveNowRecycler
-        ) {
-            val pos = rv.getChildAdapterPosition(focused)
-            return pos == 0
+    private fun isHubShelfRecycler(rv: RecyclerView?): Boolean =
+        rv === popularRecycler || rv === seriesRecycler || rv === recommendedRecycler ||
+            rv === yearReleasesRecycler || rv === upcomingRecycler || rv === topRatedRecycler ||
+            rv === liveNowRecycler
+
+    private fun focusLastContinueCard() {
+        val lastIdx = continueAdapter.itemCount - 1
+        if (lastIdx < 0) return
+        val target = continueRecycler.findViewHolderForAdapterPosition(lastIdx)?.itemView
+            ?: continueRecycler.getChildAt(continueRecycler.childCount - 1)
+        target?.requestFocus()
+    }
+
+    private fun focusFirstSmartDeviceOrApps() {
+        if (smartDevicesRecycler.visibility == View.VISIBLE && smartDevicesAdapter.itemCount > 0) {
+            val firstSmart = smartDevicesRecycler.findViewHolderForAdapterPosition(0)?.itemView
+                ?: smartDevicesRecycler.getChildAt(0)
+            if (firstSmart?.requestFocus() == true) return
         }
-        return false
+        if (!focusFirstAppCard()) {
+            btnQuickInputs.requestFocus()
+        }
+    }
+
+    private fun focusSmartDevicesLastOrInputs() {
+        if (smartDevicesRecycler.visibility == View.VISIBLE && smartDevicesAdapter.itemCount > 0) {
+            val lastIdx = smartDevicesAdapter.itemCount - 1
+            val lastSmart = smartDevicesRecycler.findViewHolderForAdapterPosition(lastIdx)?.itemView
+                ?: smartDevicesRecycler.getChildAt(smartDevicesRecycler.childCount - 1)
+            if (lastSmart?.requestFocus() == true) return
+        }
+        btnQuickInputs.requestFocus()
+    }
+
+    private fun captureHubFocusTarget(focused: View?) {
+        if (focused == null || !isDescendantOf(focused, hubPageContainer)) return
+        lastHubFocusTarget = when {
+            focused === btnHeroWatch -> HubFocusTarget(R.id.btnHeroWatch)
+            focused === btnHeroDetails -> HubFocusTarget(R.id.btnHeroDetails)
+            isDescendantOf(focused, homeGraceBanner) -> HubFocusTarget(R.id.homeGraceBanner)
+            else -> {
+                val rv = findParentRecycler(focused)
+                if (rv != null && isHubShelfRecycler(rv)) {
+                    val pos = TvFocusRows.safeAdapterPosition(rv, focused)
+                    val stableItemId = when (val holder = rv.findContainingViewHolder(focused)) {
+                        is PosterCatalogAdapter.Holder -> holder.boundItem?.let { "${it.type}:${it.id}" }
+                        else -> if (pos != RecyclerView.NO_POSITION) rv.adapter?.getItemId(pos)?.toString() else null
+                    }
+                    HubFocusTarget(rv.id, stableItemId)
+                } else {
+                    HubFocusTarget(R.id.btnHeroWatch)
+                }
+            }
+        }
+    }
+
+    private fun openSidebarFromHub(focused: View) {
+        captureHubFocusTarget(focused)
+        TvFocusRows.setContainerFocusEnabled(hubSidebar, true)
+        sideHome.requestFocus()
+    }
+
+    private fun restoreHubFocusFromSidebar() {
+        setSidebarExpanded(false)
+        TvFocusRows.setContainerFocusEnabled(hubPageContainer, true)
+        restoreHubFocusTarget()
+        applyPageFocusIsolation(true)
+    }
+
+    private fun restoreHubFocusTarget(): Boolean {
+        val target = lastHubFocusTarget
+        if (target == null) {
+            return btnHeroWatch.requestFocus()
+        }
+        when (target.rowId) {
+            R.id.btnHeroWatch -> return btnHeroWatch.requestFocus()
+            R.id.btnHeroDetails -> return (if (btnHeroDetails.isShown) btnHeroDetails else btnHeroWatch).requestFocus()
+            R.id.homeGraceBanner -> {
+                if (homeGraceBanner.visibility == View.VISIBLE) {
+                    val btn = homeGraceBanner.findViewById<View>(R.id.btnGraceSupportNow)
+                    if (btn?.requestFocus() == true) return true
+                }
+                return btnHeroWatch.requestFocus()
+            }
+            else -> {
+                val rv = when (target.rowId) {
+                    R.id.popularRecycler -> popularRecycler
+                    R.id.seriesRecycler -> seriesRecycler
+                    R.id.recommendedRecycler -> recommendedRecycler
+                    R.id.yearReleasesRecycler -> yearReleasesRecycler
+                    R.id.upcomingRecycler -> upcomingRecycler
+                    R.id.topRatedRecycler -> topRatedRecycler
+                    R.id.liveNowRecycler -> liveNowRecycler
+                    else -> null
+                }
+                if (rv != null && rv.visibility == View.VISIBLE && (rv.adapter?.itemCount ?: 0) > 0) {
+                    val itemKey = target.itemId
+                    if (itemKey != null) {
+                        for (i in 0 until rv.childCount) {
+                            val child = rv.getChildAt(i) ?: continue
+                            val holder = rv.findContainingViewHolder(child)
+                            val matches = if (holder is PosterCatalogAdapter.Holder) {
+                                holder.boundItem?.let { "${it.type}:${it.id}" } == itemKey
+                            } else {
+                                val pos = TvFocusRows.safeAdapterPosition(rv, child)
+                                pos != RecyclerView.NO_POSITION && rv.adapter?.getItemId(pos)?.toString() == itemKey
+                            }
+                            if (matches && child.isAttachedToWindow && child.visibility == View.VISIBLE && child.hasFocusable()) {
+                                if (child.requestFocus()) return true
+                            }
+                        }
+                    }
+                    val fallbackChild = TvFocusRows.bestVisibleChildByX(rv, -1)
+                        ?: rv.findViewHolderForAdapterPosition(0)?.itemView
+                        ?: rv.getChildAt(0)
+                    if (fallbackChild?.requestFocus() == true) return true
+                }
+                return btnHeroWatch.requestFocus()
+            }
+        }
+    }
+
+    private fun applyPageFocusIsolation(hubActive: Boolean) {
+        if (splashActive) {
+            TvFocusRows.setContainerFocusEnabled(topBar, false)
+            TvFocusRows.setContainerFocusEnabled(firstFoldContainer, false)
+            TvFocusRows.setContainerFocusEnabled(hubPageContainer, false)
+            TvFocusRows.setContainerFocusEnabled(hubSidebar, false)
+            return
+        }
+        TvFocusRows.setContainerFocusEnabled(topBar, !hubActive)
+        TvFocusRows.setContainerFocusEnabled(firstFoldContainer, !hubActive)
+        TvFocusRows.setContainerFocusEnabled(hubPageContainer, hubActive)
+        TvFocusRows.setContainerFocusEnabled(hubSidebar, hubActive)
     }
 
     private fun findParentRecycler(view: View): RecyclerView? {
@@ -718,8 +981,7 @@ class MainActivity : WiHubBaseActivity() {
             add(liveNowRecycler)
         }
 
-        val rect = Rect()
-        val preferredCenterX = if (focused.getGlobalVisibleRect(rect)) rect.centerX() else -1
+        val preferredCenterX = if (focused.isShown) TvFocusRows.viewCenterXInWindow(focused) else -1
 
         val currentIdx = rows.indexOfFirst { isDescendantOf(focused, it) }
         if (currentIdx == -1) return false
@@ -734,26 +996,40 @@ class MainActivity : WiHubBaseActivity() {
         if (down && !isHubPageActive && (targetRow === homeGraceBanner || targetRow === heroBannerSection)) {
             if (!BillingManager.ensureStreamingAccess(this)) return true
         }
-        val fromHorizontalRv = findParentRecycler(focused) != null || focused === watchNowCard
-        return focusRow(targetRow, if (fromHorizontalRv) preferredCenterX else -1)
+        val fromHorizontalRow = findParentRecycler(focused) != null ||
+            focused === watchNowCard ||
+            focused === btnQuickLiveTv ||
+            focused === btnQuickInputs
+        return focusRow(targetRow, if (fromHorizontalRow) preferredCenterX else -1)
     }
 
     private fun focusRow(row: View, preferredCenterX: Int = -1): Boolean {
-        return when (row) {
+        val targetIsHub = row === homeGraceBanner ||
+            row === heroBannerSection ||
+            isHubShelfRecycler(row as? RecyclerView)
+
+        // SEMPRE liberar o container de destino -> requestFocus no alvo -> bloquear a página que ficou para trás!
+        if (targetIsHub) {
+            TvFocusRows.setContainerFocusEnabled(hubPageContainer, true)
+            TvFocusRows.setContainerFocusEnabled(hubSidebar, true)
+        } else {
+            TvFocusRows.setContainerFocusEnabled(topBar, true)
+            TvFocusRows.setContainerFocusEnabled(firstFoldContainer, true)
+        }
+
+        val focusedOk = when (row) {
             continueSection -> {
                 val hasContinue = continueBlock.visibility == View.VISIBLE && continueAdapter.itemCount > 0
                 val hasWatchNow = watchNowBlock.visibility == View.VISIBLE
                 if (hasWatchNow && !hasContinue) {
                     watchNowCard.requestFocus()
                 } else if (hasWatchNow && hasContinue && preferredCenterX >= 0) {
-                    val wnRect = Rect()
-                    val wnDist = if (watchNowCard.getGlobalVisibleRect(wnRect)) {
-                        abs(wnRect.centerX() - preferredCenterX)
+                    val wnDist = if (watchNowCard.isShown) {
+                        abs(TvFocusRows.viewCenterXInWindow(watchNowCard) - preferredCenterX)
                     } else Int.MAX_VALUE
-                    val closestContinue = findClosestChildByCenterX(continueRecycler, preferredCenterX)
-                    val cRect = Rect()
-                    val cDist = if (closestContinue != null && closestContinue.getGlobalVisibleRect(cRect)) {
-                        abs(cRect.centerX() - preferredCenterX)
+                    val closestContinue = TvFocusRows.bestVisibleChildByX(continueRecycler, preferredCenterX)
+                    val cDist = if (closestContinue != null && closestContinue.isShown) {
+                        abs(TvFocusRows.viewCenterXInWindow(closestContinue) - preferredCenterX)
                     } else Int.MAX_VALUE
                     if (wnDist < cDist) {
                         watchNowCard.requestFocus()
@@ -761,30 +1037,46 @@ class MainActivity : WiHubBaseActivity() {
                         (closestContinue ?: continueRecycler.getChildAt(0) ?: watchNowCard).requestFocus()
                     }
                 } else {
-                    val child = findClosestChildByCenterX(continueRecycler, preferredCenterX)
+                    val child = TvFocusRows.bestVisibleChildByX(continueRecycler, preferredCenterX)
                         ?: continueRecycler.findViewHolderForAdapterPosition(0)?.itemView
                         ?: continueRecycler.getChildAt(0)
                     (child ?: watchNowCard).requestFocus()
                 }
             }
             bottomDockRow -> {
-                val child = findClosestChildByCenterX(appsRecycler, preferredCenterX)
-                    ?: appsRecycler.findViewHolderForAdapterPosition(0)?.itemView
-                    ?: appsRecycler.getChildAt(0)
-                if (child != null) {
-                    child.requestFocus()
-                    true
+                if (preferredCenterX >= 0) {
+                    val candidates = buildList<View> {
+                        if (btnQuickLiveTv.isShown && btnQuickLiveTv.hasFocusable()) add(btnQuickLiveTv)
+                        if (btnQuickInputs.isShown && btnQuickInputs.hasFocusable()) add(btnQuickInputs)
+                        if (smartDevicesRecycler.isShown && smartDevicesAdapter.itemCount > 0) {
+                            TvFocusRows.bestVisibleChildByX(smartDevicesRecycler, preferredCenterX)?.let { add(it) }
+                        }
+                        val appCandidate = TvFocusRows.bestVisibleChildByX(appsRecycler, preferredCenterX)
+                            ?: appsRecycler.findViewHolderForAdapterPosition(0)?.itemView
+                            ?: appsRecycler.getChildAt(0)
+                        if (appCandidate != null && appCandidate.isShown && appCandidate.hasFocusable()) {
+                            add(appCandidate)
+                        }
+                    }
+                    val best = candidates.minByOrNull { abs(TvFocusRows.viewCenterXInWindow(it) - preferredCenterX) }
+                    (best ?: btnQuickLiveTv).requestFocus()
                 } else {
-                    btnQuickLiveTv.requestFocus()
+                    val child = TvFocusRows.bestVisibleChildByX(appsRecycler, -1)
+                        ?: appsRecycler.findViewHolderForAdapterPosition(0)?.itemView
+                        ?: appsRecycler.getChildAt(0)
+                    if (child != null) {
+                        child.requestFocus()
+                    } else {
+                        btnQuickLiveTv.requestFocus()
+                    }
                 }
             }
             is RecyclerView -> {
-                val child = findClosestChildByCenterX(row, preferredCenterX)
+                val child = TvFocusRows.bestVisibleChildByX(row, preferredCenterX)
                     ?: row.findViewHolderForAdapterPosition(0)?.itemView
                     ?: row.getChildAt(0)
                 if (child != null) {
                     child.requestFocus()
-                    true
                 } else {
                     row.requestFocus()
                 }
@@ -793,23 +1085,13 @@ class MainActivity : WiHubBaseActivity() {
             heroBannerSection -> btnHeroWatch.requestFocus()
             else -> btnTopSettings.requestFocus()
         }
-    }
 
-    private fun findClosestChildByCenterX(rv: RecyclerView, preferredCenterX: Int): View? {
-        if (preferredCenterX < 0 || rv.childCount == 0) return null
-        var bestChild: View? = null
-        var bestDist = Int.MAX_VALUE
-        val rect = Rect()
-        for (i in 0 until rv.childCount) {
-            val child = rv.getChildAt(i) ?: continue
-            if (!child.getGlobalVisibleRect(rect)) continue
-            val dist = abs(rect.centerX() - preferredCenterX)
-            if (dist < bestDist) {
-                bestDist = dist
-                bestChild = child
-            }
+        if (focusedOk) {
+            applyPageFocusIsolation(targetIsHub)
+        } else {
+            applyPageFocusIsolation(isHubPageActive)
         }
-        return bestChild
+        return focusedOk
     }
 
     private fun focusFirstAppCard(): Boolean {
@@ -824,8 +1106,7 @@ class MainActivity : WiHubBaseActivity() {
             if (closeOpenPopover()) return true
             val focused = currentFocus
             if (focused != null && isDescendantOf(focused, hubSidebar)) {
-                setSidebarExpanded(false)
-                (lastHubFocusView?.takeIf { it.isShown } ?: btnHeroWatch).requestFocus()
+                restoreHubFocusFromSidebar()
                 return true
             }
             if (isHubPageActive || homeScroll.scrollY > 20) {
@@ -838,10 +1119,15 @@ class MainActivity : WiHubBaseActivity() {
 
     private fun returnToHomePage() {
         lastFocusedSectionId = 0
+        lastHubFocusTarget = null
         setSidebarExpanded(false)
+        TvFocusRows.setContainerFocusEnabled(topBar, true)
+        TvFocusRows.setContainerFocusEnabled(firstFoldContainer, true)
+        if (!focusRow(appsRecycler)) {
+            btnQuickLiveTv.requestFocus()
+        }
         setHubPageActive(false)
         homeScroll.animateScrollToY(0, 380L)
-        focusRow(appsRecycler)
     }
 
     private fun bindViews() {
@@ -933,6 +1219,7 @@ class MainActivity : WiHubBaseActivity() {
         appActionsPopover = findViewById(R.id.appActionsPopover)
         appActionsTitle = findViewById(R.id.appActionsTitle)
         optAppReorder = findViewById(R.id.optAppReorder)
+        optAppHide = findViewById(R.id.optAppHide)
         optAppUninstall = findViewById(R.id.optAppUninstall)
         reorderHintBanner = findViewById(R.id.reorderHintBanner)
         btnTopSettings = findViewById(R.id.btnTopSettings)
@@ -1182,8 +1469,12 @@ class MainActivity : WiHubBaseActivity() {
     }
 
     private fun setHubPageActive(active: Boolean) {
-        if (isHubPageActive == active) return
+        if (isHubPageActive == active) {
+            applyPageFocusIsolation(active)
+            return
+        }
         isHubPageActive = active
+        applyPageFocusIsolation(active)
 
         acrylicBackdropLayer.animate().cancel()
         acrylicBackdropLayer.animate()
@@ -1381,7 +1672,7 @@ class MainActivity : WiHubBaseActivity() {
             appRepo.openTvSettings()
         }
 
-        listOf(optAppReorder, optAppUninstall).forEach {
+        listOf(optAppReorder, optAppHide, optAppUninstall).forEach {
             FocusAnimator.attach(it, 1.04f)
         }
         optAppReorder.setOnClickListener {
@@ -1389,6 +1680,13 @@ class MainActivity : WiHubBaseActivity() {
             closeOpenPopover(restoreFocus = false)
             if (targetApp != null) {
                 startAppReorder(targetApp)
+            }
+        }
+        optAppHide.setOnClickListener {
+            if (reorderingAppPkg != null) return@setOnClickListener
+            val targetApp = selectedAppForModal
+            if (targetApp != null) {
+                hideAppFromHome(targetApp)
             }
         }
         optAppUninstall.setOnClickListener {
@@ -1419,6 +1717,9 @@ class MainActivity : WiHubBaseActivity() {
             closeOpenPopover()
             return
         }
+        if (isHubPageActive) {
+            captureHubFocusTarget(currentFocus)
+        }
         inputsPopover.visibility = View.GONE
         appActionsPopover.visibility = View.GONE
         FocusAnimator.showPopoverElastic(settingsPopover, popoverScrim, btnTopSettings)
@@ -1438,7 +1739,7 @@ class MainActivity : WiHubBaseActivity() {
         val root = findViewById<View>(R.id.root)
         val density = resources.displayMetrics.density
         val popW = (270f * density).toInt()
-        val popH = (166f * density).toInt()
+        val popH = (212f * density).toInt()
         val margin = (24f * density).toInt()
 
         val anchorLoc = IntArray(2)
@@ -1514,9 +1815,22 @@ class MainActivity : WiHubBaseActivity() {
             .start()
 
         if (save) {
-            val newOrder = appsAdapter.currentAppOrder()
+            val newOrder = WiHubConfigStore.mergeAppOrderPreservingHidden(
+                previousOrder = currentConfig.appOrder,
+                newVisibleOrder = appsAdapter.currentAppOrder(),
+                hiddenSet = currentConfig.userHiddenApps.toSet()
+            )
             val updated = currentConfig.copy(appOrder = newOrder)
             currentConfig = updated
+            lastLoadedAppOrder = newOrder
+            val orderRank = newOrder.withIndex().associate { it.value to it.index }
+            allLoadedApps = allLoadedApps.withIndex()
+                .sortedWith(
+                    compareBy<IndexedValue<InstalledApp>> {
+                        orderRank[it.value.packageName] ?: Int.MAX_VALUE
+                    }.thenBy { it.index }
+                )
+                .map { it.value }
             uiScope.launch {
                 withContext(Dispatchers.IO) { configStore.save(updated) }
                 toast("Ordem dos aplicativos salva")
@@ -1535,20 +1849,54 @@ class MainActivity : WiHubBaseActivity() {
         }
     }
 
+    private fun hideAppFromHome(app: InstalledApp) {
+        if (reorderingAppPkg != null) return
+        val posBefore = appsAdapter.adapterPositionOf(app.packageName)
+        closeOpenPopover(restoreFocus = false)
+
+        val pkg = app.packageName
+        val updatedHidden = (currentConfig.userHiddenApps + pkg).distinct()
+        val updatedCfg = currentConfig.copy(userHiddenApps = updatedHidden)
+        currentConfig = updatedCfg
+        lastLoadedUserHidden = updatedHidden.toSet()
+
+        val userHiddenSet = updatedHidden.toSet()
+        val (visibleApps, hiddenApps) = allLoadedApps.partition { it.packageName !in userHiddenSet }
+        appsAdapter.submit(visibleApps, emptyList(), hiddenCount = hiddenApps.size)
+
+        val totalAfter = appsAdapter.itemCount
+        if (totalAfter > 0) {
+            val targetPos = min(posBefore.coerceAtLeast(0), totalAfter - 1)
+            appsRecycler.post {
+                val vh = appsRecycler.findViewHolderForAdapterPosition(targetPos)
+                if (vh != null) {
+                    vh.itemView.requestFocus()
+                } else {
+                    appsRecycler.scrollToPosition(targetPos)
+                    appsRecycler.post {
+                        appsRecycler.findViewHolderForAdapterPosition(targetPos)?.itemView?.requestFocus()
+                            ?: btnQuickInputs.requestFocus()
+                    }
+                }
+            }
+        } else {
+            btnQuickInputs.requestFocus()
+        }
+
+        uiScope.launch {
+            withContext(Dispatchers.IO) { configStore.save(updatedCfg) }
+        }
+        toast("${app.label} oculto · veja em Mostrar tudo")
+    }
+
     private fun uninstallApp(app: InstalledApp) {
-        val appInfo = runCatching { packageManager.getApplicationInfo(app.packageName, 0) }.getOrNull()
-        val isProtectedSystemApp = appInfo != null &&
-            (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
-            (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
-        if (isProtectedSystemApp) {
+        if (!AppRepository.canUninstall(this, app.packageName)) {
             toast("${app.label} é um app do sistema e não pode ser desinstalado")
             return
         }
-        val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.packageName}")).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!AppRepository.launchUninstall(this, app.packageName)) {
+            toast("Não foi possível desinstalar ${app.label}")
         }
-        runCatching { startActivity(intent) }
-            .onFailure { toast("Não foi possível desinstalar ${app.label}") }
     }
 
     private fun closeOpenPopover(restoreFocus: Boolean = true): Boolean {
@@ -1576,7 +1924,9 @@ class MainActivity : WiHubBaseActivity() {
             }
             if (restoreFocus) {
                 if (isHubPageActive) {
-                    (lastHubFocusView?.takeIf { it.isShown } ?: btnHeroWatch).requestFocus()
+                    TvFocusRows.setContainerFocusEnabled(hubPageContainer, true)
+                    restoreHubFocusTarget()
+                    applyPageFocusIsolation(true)
                 } else {
                     btnTopSettings.requestFocus()
                 }
@@ -1606,6 +1956,10 @@ class MainActivity : WiHubBaseActivity() {
 
     private fun setupRecyclers() {
         appsAdapter = AppsAdapter(
+            showAllTile = true,
+            onShowAllClick = {
+                startActivity(AllAppsActivity.createIntent(this, focusFirstHidden = true))
+            },
             onAppClick = { app ->
                 if (reorderingAppPkg != null) {
                     finishAppReorder(save = true)
@@ -1618,8 +1972,7 @@ class MainActivity : WiHubBaseActivity() {
                 openAppActionsModal(app, anchor)
             }
         )
-        appsRecycler.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        appsRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
         appsRecycler.itemAnimator = DefaultItemAnimator().apply {
             moveDuration = 240L
             changeDuration = 160L
@@ -1631,8 +1984,7 @@ class MainActivity : WiHubBaseActivity() {
             onClick = { item -> handleSmartDeviceClick(item) },
             onLongClick = { item, anchor -> handleSmartDeviceLongClick(item, anchor) }
         )
-        smartDevicesRecycler.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        smartDevicesRecycler.layoutManager = AlignedTvLinearLayoutManager(this, minLeadingMarginDp = 0f)
         smartDevicesRecycler.adapter = smartDevicesAdapter
 
         continueAdapter = ContinueWatchingAdapter(
@@ -1643,15 +1995,19 @@ class MainActivity : WiHubBaseActivity() {
                 }
             }
         )
-        continueRecycler.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        continueRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
+        continueRecycler.itemAnimator = null
+        continueRecycler.setHasFixedSize(true)
         continueRecycler.adapter = continueAdapter
 
         val onPosterLongClick: (MediaItemSummary, View) -> Unit = { summary, anchor ->
-            inlineTrailers.cancelAllPreviews(immediate = true)
-            mediaActions.showForMedia(summary, anchor)
+            if (!isPlaceholderMedia(summary)) {
+                inlineTrailers.cancelAllPreviews(immediate = true)
+                mediaActions.showForMedia(summary, anchor)
+            }
         }
         val onPosterCardClick: (MediaItemSummary, View) -> Unit = click@{ summary, cardView ->
+            if (isPlaceholderMedia(summary)) return@click
             if (!BillingManager.ensureStreamingAccess(this)) return@click
             val playing = inlineTrailers.handOffActiveTrailerForFullscreen(cardView, summary)
             if (playing != null) {
@@ -1669,7 +2025,8 @@ class MainActivity : WiHubBaseActivity() {
         }
         val onPosterCardFocus: (MediaItemSummary, View, Boolean) -> Unit = { summary, cardView, hasFocus ->
             if (hasFocus) {
-                if (!splashActive && !mediaActions.isVisible &&
+                if (!isPlaceholderMedia(summary) &&
+                    !splashActive && !mediaActions.isVisible &&
                     inputsPopover.visibility != View.VISIBLE &&
                     settingsPopover.visibility != View.VISIBLE &&
                     appActionsPopover.visibility != View.VISIBLE
@@ -1687,16 +2044,21 @@ class MainActivity : WiHubBaseActivity() {
             setMaxRecycledViews(0, 24)
         }
 
+        fun configurePosterShelf(rv: RecyclerView, adapter: PosterCatalogAdapter) {
+            rv.layoutManager = AlignedTvLinearLayoutManager(this)
+            rv.itemAnimator = null
+            rv.setHasFixedSize(true)
+            rv.setRecycledViewPool(sharedPosterPool)
+            rv.adapter = adapter
+        }
+
         popularAdapter = PosterCatalogAdapter(
             onClick = { summary -> MediaDetailActivity.launch(this, summary) },
             onLongClick = onPosterLongClick,
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
         )
-        popularRecycler.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        popularRecycler.setRecycledViewPool(sharedPosterPool)
-        popularRecycler.adapter = popularAdapter
+        configurePosterShelf(popularRecycler, popularAdapter)
 
         seriesAdapter = PosterCatalogAdapter(
             onClick = { summary -> MediaDetailActivity.launch(this, summary) },
@@ -1704,10 +2066,7 @@ class MainActivity : WiHubBaseActivity() {
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
         )
-        seriesRecycler.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        seriesRecycler.setRecycledViewPool(sharedPosterPool)
-        seriesRecycler.adapter = seriesAdapter
+        configurePosterShelf(seriesRecycler, seriesAdapter)
 
         recommendedAdapter = PosterCatalogAdapter(
             onClick = { summary -> MediaDetailActivity.launch(this, summary) },
@@ -1715,10 +2074,7 @@ class MainActivity : WiHubBaseActivity() {
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
         )
-        recommendedRecycler.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        recommendedRecycler.setRecycledViewPool(sharedPosterPool)
-        recommendedRecycler.adapter = recommendedAdapter
+        configurePosterShelf(recommendedRecycler, recommendedAdapter)
 
         yearReleasesAdapter = PosterCatalogAdapter(
             showRankBadges = true,
@@ -1727,10 +2083,7 @@ class MainActivity : WiHubBaseActivity() {
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
         )
-        yearReleasesRecycler.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        yearReleasesRecycler.setRecycledViewPool(sharedPosterPool)
-        yearReleasesRecycler.adapter = yearReleasesAdapter
+        configurePosterShelf(yearReleasesRecycler, yearReleasesAdapter)
 
         upcomingAdapter = PosterCatalogAdapter(
             onClick = { summary -> MediaDetailActivity.launch(this, summary) },
@@ -1738,10 +2091,7 @@ class MainActivity : WiHubBaseActivity() {
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
         )
-        upcomingRecycler.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        upcomingRecycler.setRecycledViewPool(sharedPosterPool)
-        upcomingRecycler.adapter = upcomingAdapter
+        configurePosterShelf(upcomingRecycler, upcomingAdapter)
 
         topRatedAdapter = PosterCatalogAdapter(
             onClick = { summary -> MediaDetailActivity.launch(this, summary) },
@@ -1749,10 +2099,7 @@ class MainActivity : WiHubBaseActivity() {
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
         )
-        topRatedRecycler.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        topRatedRecycler.setRecycledViewPool(sharedPosterPool)
-        topRatedRecycler.adapter = topRatedAdapter
+        configurePosterShelf(topRatedRecycler, topRatedAdapter)
 
         liveNowAdapter = LiveChannelAdapter(
             matchParentWidth = false,
@@ -1770,8 +2117,9 @@ class MainActivity : WiHubBaseActivity() {
                 }
             }
         )
-        liveNowRecycler.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        liveNowRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
+        liveNowRecycler.itemAnimator = null
+        liveNowRecycler.setHasFixedSize(true)
         liveNowRecycler.adapter = liveNowAdapter
 
         popoverInputsAdapter = InputsAdapter(matchParentWidth = true) { input ->
@@ -1801,11 +2149,13 @@ class MainActivity : WiHubBaseActivity() {
             readyWallpaper = true
 
             val hiddenSet = cfg.hiddenPackages.toSet()
+            val userHiddenSet = cfg.userHiddenApps.toSet()
             val needAppsReload = appsDirty ||
                 lastLoadedHiddenPackages != hiddenSet ||
+                lastLoadedUserHidden != userHiddenSet ||
                 lastLoadedAppOrder != cfg.appOrder
 
-            val (apps, inputs, smartDevices) = withContext(Dispatchers.IO) {
+            val (installedAll, inputs, smartDevices) = withContext(Dispatchers.IO) {
                 val installed = if (needAppsReload) {
                     appRepo.loadInstalledApps(hiddenSet, cfg.appOrder)
                 } else {
@@ -1826,11 +2176,14 @@ class MainActivity : WiHubBaseActivity() {
                 )
                 Triple(installed, orderedInputs, smart)
             }
-            if (apps != null) {
+            if (installedAll != null) {
                 appsDirty = false
                 lastLoadedHiddenPackages = hiddenSet
+                lastLoadedUserHidden = userHiddenSet
                 lastLoadedAppOrder = cfg.appOrder
-                appsAdapter.submit(apps, emptyList())
+                allLoadedApps = installedAll
+                val (visibleApps, hiddenApps) = installedAll.partition { it.packageName !in userHiddenSet }
+                appsAdapter.submit(visibleApps, emptyList(), hiddenCount = hiddenApps.size)
             }
             applySmartDevicesUi(smartDevices)
             popoverInputsAdapter.submit(inputs)
@@ -1847,6 +2200,12 @@ class MainActivity : WiHubBaseActivity() {
 
             if (!splashActive && (!initialFocusAssigned || currentFocus == null)) {
                 focusFirstAppWhenReady()
+            } else if (!splashActive && !isHubPageActive && !hasAnyPopoverVisible()) {
+                appsRecycler.post {
+                    if (!splashActive && !isHubPageActive && !hasAnyPopoverVisible() && currentFocus == null) {
+                        focusFirstAppWhenReady()
+                    }
+                }
             }
 
             launch {
@@ -1858,8 +2217,8 @@ class MainActivity : WiHubBaseActivity() {
             val watchVer = WatchProgressDatabase.dataVersion.get()
             if (!readyContinue || watchVer != lastWatchDataVersion) {
                 launch {
+                    lastWatchDataVersion = watchVer
                     refreshContinueRow()
-                    lastWatchDataVersion = WatchProgressDatabase.dataVersion.get()
                     readyContinue = true
                     checkSplashReadiness()
                 }
@@ -1868,10 +2227,53 @@ class MainActivity : WiHubBaseActivity() {
             }
 
             val nowMs = System.currentTimeMillis()
-            if (!hasInitialLiveLoaded || (nowMs - lastLiveNowSyncCheckMs) >= 60_000L) {
-                lastLiveNowSyncCheckMs = nowMs
+            if (!hasInitialLiveLoaded) {
                 hasInitialLiveLoaded = true
+                launch { refreshLiveNowRow() }
+                scheduleBootIptvSyncIfNeeded()
+            } else if (bootIptvSyncCompleted && (nowMs - lastLiveNowSyncCheckMs) >= 60_000L) {
+                lastLiveNowSyncCheckMs = nowMs
                 launch { syncAndLoadLiveNow() }
+            }
+        }
+    }
+
+    private fun scheduleBootIptvSyncIfNeeded() {
+        if (bootIptvSyncStarted || bootIptvSyncCompleted) return
+        bootIptvSyncStarted = true
+        bootIptvSyncJob?.cancel()
+        bootIptvSyncJob = uiScope.launch {
+            while (splashActive && !isFinishing && !isDestroyed) {
+                delay(150L)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val anchorMs = if (splashDismissedAtMs > 0L) splashDismissedAtMs else System.currentTimeMillis()
+            while (!isFinishing && !isDestroyed) {
+                val catalogPhase1Done = readyCatalog && !CatalogCacheManager.isStale()
+                val elapsedSinceSplash = System.currentTimeMillis() - anchorMs
+                if (catalogPhase1Done || elapsedSinceSplash >= 15_000L) {
+                    break
+                }
+                delay(350L)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            lastLiveNowSyncCheckMs = System.currentTimeMillis()
+            syncAndLoadLiveNow()
+            bootIptvSyncCompleted = true
+        }
+    }
+
+    private fun observeWatchProgressChanges() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                WatchProgressDatabase.dataVersionFlow.collect { version ->
+                    if (!readyContinue || version != lastWatchDataVersion) {
+                        lastWatchDataVersion = version
+                        refreshContinueRow()
+                        readyContinue = true
+                        checkSplashReadiness()
+                    }
+                }
             }
         }
     }
@@ -1962,7 +2364,12 @@ class MainActivity : WiHubBaseActivity() {
     }
 
     private fun observeCachedHome() {
-        CatalogCacheManager.homeFlow.value?.let { applyHomeSnapshot(it) }
+        val current = CatalogCacheManager.homeFlow.value
+        if (current != null && current.isNotEmpty()) {
+            applyHomeSnapshot(current)
+        } else {
+            showCatalogPlaceholders()
+        }
         uiScope.launch {
             CatalogCacheManager.homeFlow.collectLatest { snap ->
                 if (snap != null && snap.isNotEmpty()) {
@@ -1971,6 +2378,50 @@ class MainActivity : WiHubBaseActivity() {
             }
         }
     }
+
+    private fun showCatalogPlaceholders() {
+        popularAdapter.submit(placeholderMediaItems("pop"))
+        popularHeaderRow.visibility = View.VISIBLE
+        popularRecycler.visibility = View.VISIBLE
+
+        seriesAdapter.submit(placeholderMediaItems("series"))
+        seriesHeaderTitle.visibility = View.VISIBLE
+        seriesRecycler.visibility = View.VISIBLE
+
+        recommendedAdapter.submit(placeholderMediaItems("rec"))
+        recommendedHeaderTitle.visibility = View.VISIBLE
+        recommendedRecycler.visibility = View.VISIBLE
+
+        yearReleasesHeaderTitle.text = "Lançamentos de ${Calendar.getInstance().get(Calendar.YEAR)}"
+        yearReleasesAdapter.setShowRankBadges(false)
+        yearReleasesAdapter.submit(placeholderMediaItems("year"))
+        yearReleasesHeaderTitle.visibility = View.VISIBLE
+        yearReleasesRecycler.visibility = View.VISIBLE
+
+        topRatedAdapter.submit(placeholderMediaItems("top"))
+        topRatedHeaderTitle.visibility = View.VISIBLE
+        topRatedRecycler.visibility = View.VISIBLE
+
+        upcomingHeaderTitle.visibility = View.GONE
+        upcomingRecycler.visibility = View.GONE
+    }
+
+    private fun placeholderMediaItems(prefix: String, count: Int = 7): List<MediaItemSummary> =
+        List(count) { idx ->
+            MediaItemSummary(
+                id = "$PLACEHOLDER_ID_PREFIX${prefix}_$idx",
+                type = "movie",
+                name = "",
+                posterUrl = "",
+                backgroundUrl = "",
+                releaseInfo = "",
+                imdbRating = "",
+                description = ""
+            )
+        }
+
+    private fun isPlaceholderMedia(item: MediaItemSummary): Boolean =
+        item.id.startsWith(PLACEHOLDER_ID_PREFIX)
 
     private fun applyHomeSnapshot(snap: HomeCatalogSnapshot) {
         snap.hero?.let { bindHero(it) }
@@ -1983,28 +2434,46 @@ class MainActivity : WiHubBaseActivity() {
             popularAdapter.submit(snap.popularMovies)
             popularHeaderRow.visibility = View.VISIBLE
             popularRecycler.visibility = View.VISIBLE
+        } else {
+            popularAdapter.submit(emptyList())
+            popularHeaderRow.visibility = View.GONE
+            popularRecycler.visibility = View.GONE
         }
         if (snap.popularSeries.isNotEmpty()) {
             seriesAdapter.submit(snap.popularSeries)
             seriesHeaderTitle.visibility = View.VISIBLE
             seriesRecycler.visibility = View.VISIBLE
+        } else {
+            seriesAdapter.submit(emptyList())
+            seriesHeaderTitle.visibility = View.GONE
+            seriesRecycler.visibility = View.GONE
         }
         if (snap.recentMixed.isNotEmpty()) {
             recommendedAdapter.submit(snap.recentMixed)
             recommendedHeaderTitle.visibility = View.VISIBLE
             recommendedRecycler.visibility = View.VISIBLE
+        } else {
+            recommendedAdapter.submit(emptyList())
+            recommendedHeaderTitle.visibility = View.GONE
+            recommendedRecycler.visibility = View.GONE
         }
         if (snap.yearReleases.isNotEmpty()) {
             yearReleasesHeaderTitle.text = "Lançamentos de ${snap.yearLabel}"
+            yearReleasesAdapter.setShowRankBadges(true)
             yearReleasesAdapter.submit(snap.yearReleases)
             yearReleasesHeaderTitle.visibility = View.VISIBLE
             yearReleasesRecycler.visibility = View.VISIBLE
+        } else {
+            yearReleasesAdapter.submit(emptyList())
+            yearReleasesHeaderTitle.visibility = View.GONE
+            yearReleasesRecycler.visibility = View.GONE
         }
         if (snap.upcoming.isNotEmpty()) {
             upcomingAdapter.submit(snap.upcoming)
             upcomingHeaderTitle.visibility = View.VISIBLE
             upcomingRecycler.visibility = View.VISIBLE
         } else {
+            upcomingAdapter.submit(emptyList())
             upcomingHeaderTitle.visibility = View.GONE
             upcomingRecycler.visibility = View.GONE
         }
@@ -2012,17 +2481,44 @@ class MainActivity : WiHubBaseActivity() {
             topRatedAdapter.submit(snap.topRated)
             topRatedHeaderTitle.visibility = View.VISIBLE
             topRatedRecycler.visibility = View.VISIBLE
+        } else {
+            topRatedAdapter.submit(emptyList())
+            topRatedHeaderTitle.visibility = View.GONE
+            topRatedRecycler.visibility = View.GONE
+        }
+
+        if (isHubPageActive && !splashActive && !hasAnyPopoverVisible() && currentFocus == null) {
+            popularRecycler.post {
+                if (isHubPageActive && !splashActive && !hasAnyPopoverVisible() && currentFocus == null) {
+                    if (popularRecycler.visibility == View.VISIBLE && popularAdapter.itemCount > 0) {
+                        focusRow(popularRecycler)
+                    } else {
+                        btnHeroWatch.requestFocus()
+                    }
+                }
+            }
         }
     }
 
     private fun bindHero(hero: MediaItemSummary) {
         if (featuredMedia == hero) return
+        val heroIdChanged = boundHeroId != hero.id
         featuredMedia = hero
-        heroBannerTitle.text = hero.name
-        heroBannerTitle.visibility = View.VISIBLE
-        heroBannerLogo.visibility = View.GONE
+        boundHeroId = hero.id
 
-        if (hero.logoUrl.isNotBlank()) {
+        heroBannerTitle.text = hero.name
+        if (heroIdChanged || hero.logoUrl.isBlank()) {
+            boundHeroLogoUrl = ""
+            heroBannerLogo.dispose()
+            heroBannerLogo.setImageDrawable(null)
+            heroBannerTitle.visibility = View.VISIBLE
+            heroBannerLogo.visibility = View.GONE
+        }
+
+        if (hero.logoUrl.isNotBlank() &&
+            (heroIdChanged || boundHeroLogoUrl != hero.logoUrl || heroBannerLogo.drawable == null)
+        ) {
+            boundHeroLogoUrl = hero.logoUrl
             heroBannerLogo.load(hero.logoUrl) {
                 crossfade(false)
                 bitmapConfig(Bitmap.Config.ARGB_8888)
@@ -2086,12 +2582,16 @@ class MainActivity : WiHubBaseActivity() {
         }
         val bg = ImageUrlOptimizer.optimizeBackdropUrl(hero.bestBackdrop())
         if (bg.isNotBlank()) {
-            heroBannerBackdrop.load(bg) {
-                crossfade(false)
-                bitmapConfig(Bitmap.Config.RGB_565)
-                size(1100, 520)
+            if (heroIdChanged || boundHeroBackdropUrl != bg || heroBannerBackdrop.drawable == null) {
+                boundHeroBackdropUrl = bg
+                heroBannerBackdrop.load(bg) {
+                    crossfade(false)
+                    bitmapConfig(Bitmap.Config.RGB_565)
+                    size(1100, 520)
+                }
             }
-        } else {
+        } else if (heroIdChanged) {
+            boundHeroBackdropUrl = ""
             heroBannerBackdrop.dispose()
             heroBannerBackdrop.setImageDrawable(null)
         }
@@ -2359,6 +2859,8 @@ class MainActivity : WiHubBaseActivity() {
         if (hasPlayedColdSplash) {
             launchSplashOverlay.visibility = View.GONE
             splashActive = false
+            splashDismissedAtMs = System.currentTimeMillis()
+            applyPageFocusIsolation(isHubPageActive)
             return
         }
         hasPlayedColdSplash = true
@@ -2379,7 +2881,7 @@ class MainActivity : WiHubBaseActivity() {
 
         // Block focus underneath while splash is active so Android never auto-focuses Page 2
         homeScroll.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        (topBar as? ViewGroup)?.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        applyPageFocusIsolation(false)
         homeScroll.scrollTo(0, 0)
 
         // Match splash_window_bg (413dp x 96dp drawn at unscaled system density) down to the exact pixel
@@ -2526,6 +3028,7 @@ class MainActivity : WiHubBaseActivity() {
     private fun dismissLaunchSplashWithBlur() {
         if (!splashActive) return
         splashActive = false
+        splashDismissedAtMs = System.currentTimeMillis()
         splashAnimJob?.cancel()
 
         // Cross-dissolve through our blurred fundo acrílico bitmap + gentle expand-fade
@@ -2559,7 +3062,7 @@ class MainActivity : WiHubBaseActivity() {
                 launchSplashOverlay.alpha = 1f
                 splashExitBlurLayer.alpha = 0f
                 homeScroll.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-                (topBar as? ViewGroup)?.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                applyPageFocusIsolation(false)
                 setHubPageActive(false)
                 homeScroll.scrollTo(0, 0)
                 focusFirstAppWhenReady()
@@ -2570,6 +3073,8 @@ class MainActivity : WiHubBaseActivity() {
     }
 
     companion object {
+        private const val PLACEHOLDER_ID_PREFIX = "__placeholder__"
+
         @Volatile
         private var hasPlayedColdSplash: Boolean = false
     }
@@ -2592,11 +3097,16 @@ class MainActivity : WiHubBaseActivity() {
     }
 
     private fun focusFirstAppWhenReady() {
-        val first = appsRecycler.getChildAt(0)
+        val first = appsRecycler.findViewHolderForAdapterPosition(0)?.itemView
+            ?: appsRecycler.getChildAt(0)
         if (first != null) {
-            setHubPageActive(false)
+            TvFocusRows.setContainerFocusEnabled(topBar, true)
+            TvFocusRows.setContainerFocusEnabled(firstFoldContainer, true)
             homeScroll.scrollTo(0, 0)
-            first.requestFocus()
+            if (!first.requestFocus()) {
+                btnQuickLiveTv.requestFocus()
+            }
+            setHubPageActive(false)
             initialFocusAssigned = true
             return
         }
@@ -2608,9 +3118,15 @@ class MainActivity : WiHubBaseActivity() {
                 if (appsRecycler.childCount > 0) {
                     appsRecycler.viewTreeObserver.removeOnGlobalLayoutListener(this)
                     if (firstAppLayoutListener === this) firstAppLayoutListener = null
-                    setHubPageActive(false)
+                    TvFocusRows.setContainerFocusEnabled(topBar, true)
+                    TvFocusRows.setContainerFocusEnabled(firstFoldContainer, true)
                     homeScroll.scrollTo(0, 0)
-                    appsRecycler.getChildAt(0)?.requestFocus()
+                    val target = appsRecycler.findViewHolderForAdapterPosition(0)?.itemView
+                        ?: appsRecycler.getChildAt(0)
+                    if (target?.requestFocus() != true) {
+                        btnQuickLiveTv.requestFocus()
+                    }
+                    setHubPageActive(false)
                     initialFocusAssigned = true
                 }
             }
@@ -2774,6 +3290,9 @@ class MainActivity : WiHubBaseActivity() {
 
     private fun openLiveGuide() {
         if (!BillingManager.ensureStreamingAccess(this)) return
+        bootIptvSyncJob?.cancel()
+        bootIptvSyncCompleted = true
+        lastLiveNowSyncCheckMs = System.currentTimeMillis()
         startActivity(Intent(this, LiveGuideActivity::class.java))
     }
 

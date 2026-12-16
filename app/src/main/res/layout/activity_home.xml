@@ -611,7 +611,7 @@
                         android:paddingEnd="36dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
-                        android:visibility="gone">
+                        android:visibility="visible">
 
                         <TextView
                             android:layout_width="0dp"
@@ -634,7 +634,7 @@
                         android:paddingEnd="36dp"
                         android:paddingBottom="14dp"
                         android:overScrollMode="never"
-                        android:visibility="gone" />
+                        android:visibility="visible" />
 
                     <!-- 3. SERIES POPULARES -->
                     <TextView
@@ -648,7 +648,7 @@
                         android:textColor="@color/brand_ivory"
                         android:textSize="17sp"
                         android:fontFamily="sans-serif-medium"
-                        android:visibility="gone" />
+                        android:visibility="visible" />
 
                     <com.wihub.tv.ui.FadingEdgeRecyclerView
                         android:id="@+id/seriesRecycler"
@@ -661,7 +661,7 @@
                         android:paddingEnd="36dp"
                         android:paddingBottom="14dp"
                         android:overScrollMode="never"
-                        android:visibility="gone" />
+                        android:visibility="visible" />
 
                     <!-- 4. RECEM-ADICIONADOS (intercalado 1 sim, 1 nao entre todas as fontes) -->
                     <TextView
@@ -675,7 +675,7 @@
                         android:textColor="@color/brand_ivory"
                         android:textSize="17sp"
                         android:fontFamily="sans-serif-medium"
-                        android:visibility="gone" />
+                        android:visibility="visible" />
 
                     <com.wihub.tv.ui.FadingEdgeRecyclerView
                         android:id="@+id/recommendedRecycler"
@@ -688,7 +688,7 @@
                         android:paddingEnd="36dp"
                         android:paddingBottom="14dp"
                         android:overScrollMode="never"
-                        android:visibility="gone" />
+                        android:visibility="visible" />
 
                     <!-- 4B. LANCAMENTOS DO ANO (IMDb com ranking #1, #2, #3...) -->
                     <TextView
@@ -702,7 +702,7 @@
                         android:textColor="@color/brand_ivory"
                         android:textSize="17sp"
                         android:fontFamily="sans-serif-medium"
-                        android:visibility="gone" />
+                        android:visibility="visible" />
 
                     <com.wihub.tv.ui.FadingEdgeRecyclerView
                         android:id="@+id/yearReleasesRecycler"
@@ -715,7 +715,7 @@
                         android:paddingEnd="36dp"
                         android:paddingBottom="14dp"
                         android:overScrollMode="never"
-                        android:visibility="gone" />
+                        android:visibility="visible" />
 
                     <!-- 4B2. EM BREVE (Proximas estreias de filmes e series com contagem regressiva e trailers) -->
                     <TextView
@@ -756,7 +756,7 @@
                         android:textColor="@color/brand_ivory"
                         android:textSize="17sp"
                         android:fontFamily="sans-serif-medium"
-                        android:visibility="gone" />
+                        android:visibility="visible" />
 
                     <com.wihub.tv.ui.FadingEdgeRecyclerView
                         android:id="@+id/topRatedRecycler"
@@ -769,7 +769,7 @@
                         android:paddingEnd="36dp"
                         android:paddingBottom="14dp"
                         android:overScrollMode="never"
-                        android:visibility="gone" />
+                        android:visibility="visible" />
 
                     <!-- 5. AO VIVO AGORA -->
                     <LinearLayout
@@ -1266,6 +1266,13 @@
             android:layout_marginBottom="2dp"
             android:drawableStart="@drawable/ic_app_reorder"
             android:text="Reordenar" />
+
+        <TextView
+            android:id="@+id/optAppHide"
+            style="@style/WiHubModalOption"
+            android:layout_marginBottom="2dp"
+            android:drawableStart="@drawable/ic_app_hide"
+            android:text="Ocultar da tela inicial" />
 
         <TextView
             android:id="@+id/optAppUninstall"
