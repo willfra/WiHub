@@ -1,352 +1,59 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import type { AdminAlert, AdminRangeKey } from "@/lib/adminMetrics";
-import type { RemoteRulesConfig } from "@/lib/remoteRules";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type AdminAlert,
+  type AdminRangeKey,
+  type BusinessData,
+  type ExemptAccount,
+  type LiveFeedData,
+  type LiveFeedItem,
+  type NocTabId,
+  type OpsData,
+  type OverviewData,
+  type PlayerData,
+  type PollIntervalSec,
+  type RemoteRulesConfig,
+  type SourcesData,
+  type StabilityData,
+  NocColdStartBar,
+  NocKpiCell,
+  NocLed,
+  NocPanel,
+  NocPercentBar,
+  NocTtffWaterfall,
+  downloadCsvFile,
+  downloadJsonFile,
+  fmtBrl,
+  fmtBytes,
+  fmtDateTime,
+  fmtDurationSec,
+  fmtMs,
+  fmtRelativeAge,
+  fmtTimeOnly,
+  healthColorHex,
+} from "./admin/nocPrimitives";
 
-type TabId = "overview" | "sources" | "player" | "stability" | "business";
-
-interface OverviewData {
-  range: AdminRangeKey;
-  users: { total: number; newInRange: number; exempt: number };
-  devices: {
-    activeTotal: number;
-    dauDevices: number;
-    wauDevices: number;
-    mauDevices: number;
-    dauAccounts: number;
-    wauAccounts: number;
-    mauAccounts: number;
-  };
-  entitlements: {
-    exempt: number;
-    activePaid: number;
-    trial: number;
-    gracePeriod: number;
-    paused: number;
-    mrrCents: number;
-    recurringActiveCount: number;
-  };
-  revenue: { revenueCents: number; approvedCount: number; avgTicketCents: number };
-  quality: {
-    totalSessions: number;
-    playSuccessPct: number | null;
-    ttffP50Ms: number | null;
-    watchedHours: number;
-    totalCrashes: number;
-    impactedCrashDevices: number;
-    crashFreeDevicesPct: number;
-    missingSourceAttempts: number;
-  };
-  versions: Array<{ appVersion: string; devices: number; active7d: number }>;
-  alerts: AdminAlert[];
-}
-
-interface SourcesData {
-  range: AdminRangeKey;
-  missingRanking: Array<{
-    contentId: string;
-    title: string;
-    mediaType: string;
-    reason: string;
-    attempts: number;
-    uniqueDevices: number;
-    lastSeenAt: string | null;
-  }>;
-  missingByReason: Array<{ reason: string; attempts: number; titles: number }>;
-  addonHealth: Array<{
-    host: string;
-    kind: string;
-    requests: number;
-    successPct: number;
-    timeouts: number;
-    p50Ms: number | null;
-    p95Ms: number | null;
-  }>;
-  mirrorHealth: Array<{
-    host: string;
-    requests: number;
-    successPct: number;
-    nonMediaErrors: number;
-    timeouts: number;
-    p50Ms: number | null;
-  }>;
-  catalogTranslation: { refreshes: number; ptNegativeTotal: number; degradedSavedTotal: number };
-  remoteRules: RemoteRulesConfig;
-}
-
-interface PlayerData {
-  range: AdminRangeKey;
-  vod: {
-    sessions: number;
-    abandonmentPct: number;
-    errorPct: number;
-    decoderErrors: number;
-    completionPct: number;
-    ttffP50Ms: number | null;
-    ttffP95Ms: number | null;
-    resolveP50Ms: number | null;
-    probeP50Ms: number | null;
-    bufferP50Ms: number | null;
-    totalRebuffers: number;
-    rebufferRatioPct: number;
-    stallTimeouts: number;
-    avgFailovers: number;
-  };
-  live: {
-    sessions: number;
-    abandonmentPct: number;
-    errorPct: number;
-    ttffP50Ms: number | null;
-    totalRebuffers: number;
-    stallTimeouts: number;
-    watchedHours: number;
-  };
-  errorBreakdown: Array<{ errorCode: string; mode: string; count: number; devices: number }>;
-  subtitleDist: Array<{ mode: string; sessions: number }>;
-  iptvPlaylists: Array<{
-    host: string;
-    syncs: number;
-    successPct: number;
-    avgChannels: number | null;
-    p50Ms: number | null;
-  }>;
-  failingLiveChannels: Array<{
-    channelName: string;
-    sourceHost: string;
-    attempts: number;
-    failures: number;
-  }>;
-  byVersion: Array<{ appVersion: string; sessions: number; errored: number; ttffP50Ms: number | null }>;
-}
-
-interface StabilityData {
-  range: AdminRangeKey;
-  kindCounts: Array<{ kind: string; total: number; devices: number }>;
-  crashGroups: Array<{
-    fingerprint: string;
-    kind: string;
-    exceptionClass: string;
-    message: string;
-    activityName: string;
-    appVersion: string;
-    versionCode: number | null;
-    hasMapping: boolean;
-    sampleStacktrace: string;
-    occurrences: number;
-    impactedDevices: number;
-    lowRamOccurrences: number;
-    lastSeenAt: string | null;
-  }>;
-  coldStart: {
-    boots: number;
-    totalP50Ms: number | null;
-    totalP95Ms: number | null;
-    hitCap6s: number;
-    flagsP50: {
-      wallpaperMs: number | null;
-      appsMs: number | null;
-      continueMs: number | null;
-      weatherMs: number | null;
-      catalogMs: number | null;
-    };
-  };
-  hardware: {
-    totalActive: number;
-    reportedHwCount: number;
-    lowRamCount: number;
-    supports4kCount: number;
-    optOutCount: number;
-    lowMemoryEvents: number;
-    trimBgEvents: number;
-  };
-  mappings: Array<{
-    versionCode: number;
-    appVersion: string;
-    filtered: boolean;
-    sizeBytes: number;
-    uploadedAt: string | null;
-  }>;
-}
-
-interface BusinessData {
-  range: AdminRangeKey;
-  pairingFunnel: {
-    started: number;
-    approved: number;
-    consumed: number;
-    expired: number;
-    trialGranted: number;
-    deniedDeviceUsed: number;
-    deniedAccountUsed: number;
-  };
-  paymentMix: Array<{
-    method: string;
-    approvedCount: number;
-    pendingCount: number;
-    rejectedCount: number;
-    revenueCents: number;
-    avgCents: number;
-  }>;
-  economyElasticity: Array<{
-    economyBand: string;
-    paymentsCount: number;
-    avgCents: number;
-    recurringCount: number;
-  }>;
-  subscriptionEvents: Array<{ eventType: string; count: number; totalAmountCents: number }>;
-  topWatchedCloud: Array<{
-    contentId: string;
-    title: string;
-    mediaType: string;
-    uniqueAccounts: number;
-    completions: number;
-  }>;
-  search: {
-    zeroResults: Array<{ query: string; searches: number; devices: number }>;
-    topQueries: Array<{ query: string; searches: number; avgResults: number; clicks: number }>;
-    modes: Array<{
-      inputMode: string;
-      searches: number;
-      zeroResults: number;
-      asrErrors: number;
-      p50Ms: number | null;
-    }>;
-  };
-  recentWebhooks: Array<{
-    id: number;
-    provider: string;
-    eventType: string;
-    externalId: string;
-    signatureValid: boolean;
-    httpStatus: number;
-    outcome: string;
-    errorMessage: string | null;
-    createdAt: string;
-  }>;
-  recentOperational: Array<{
-    id: number;
-    category: string;
-    severity: string;
-    code: string;
-    message: string;
-    createdAt: string;
-  }>;
-  recentAuditLogs: Array<{
-    id: number;
-    action: string;
-    targetType: string;
-    targetId: string;
-    details: Record<string, unknown>;
-    createdAt: string;
-  }>;
-}
-
-interface ExemptAccount {
-  id: string;
-  email: string;
-  name: string;
-  isExempt: boolean;
-  isAdmin: boolean;
-  activeDevices: number;
-  createdAt: string;
-}
-
-const TABS: Array<{ id: TabId; label: string }> = [
-  { id: "overview", label: "Saúde Agora" },
-  { id: "sources", label: "Fontes & Sem Fonte" },
-  { id: "player", label: "Player (QoE) & IPTV" },
-  { id: "stability", label: "Crashes & 1 GB RAM" },
-  { id: "business", label: "Negócio, Busca & Operação" },
+const TABS: Array<{ id: NocTabId; num: string; label: string }> = [
+  { id: "overview", num: "01", label: "NOC OVERVIEW" },
+  { id: "player", num: "02", label: "PLAYBACK & QOE" },
+  { id: "sources", num: "03", label: "SOURCES & RULES" },
+  { id: "stability", num: "04", label: "FLEET & STABILITY" },
+  { id: "business", num: "05", label: "BUSINESS & BI" },
+  { id: "ops", num: "06", label: "OPS & DATABASE" },
 ];
 
 const REASON_LABELS: Record<string, string> = {
-  all: "Todos os motivos",
-  zero_sources: "0 fontes encontradas",
-  torrent_only: "Apenas torrent (P2P)",
-  cam_only: "Apenas CAM",
-  no_digital_yet: "Ainda nos cinemas",
-  addon_timeout: "Timeout no add-on (18s)",
-  all_sources_failed: "Todas as fontes falharam",
-  live_all_failed: "Canal ao vivo fora do ar",
+  all: "TODOS OS MOTIVOS",
+  zero_sources: "ZERO_SOURCES",
+  all_sources_failed: "ALL_SOURCES_FAILED",
+  no_digital_yet: "NO_DIGITAL_YET",
+  addon_timeout: "ADDON_TIMEOUT",
+  torrent_only: "TORRENT_ONLY",
+  cam_only: "CAM_ONLY",
+  live_all_failed: "LIVE_ALL_FAILED",
 };
-
-function fmtBrl(cents: number): string {
-  return (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
-
-function fmtMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined) return "—";
-  if (ms >= 1000) return `${(ms / 1000).toFixed(2)}s`;
-  return `${ms}ms`;
-}
-
-function fmtDateTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function healthColor(pct: number): string {
-  if (pct >= 90) return "text-[#ddf477]";
-  if (pct >= 70) return "text-amber-300";
-  return "text-rose-400";
-}
-
-function MetricCard({
-  label,
-  value,
-  sub,
-  accent,
-}: {
-  label: string;
-  value: string | number;
-  sub?: string;
-  accent?: boolean;
-}) {
-  return (
-    <div className="rounded-2xl border border-[#f7f5ea]/10 bg-[#f7f5ea]/[0.03] p-4 sm:p-5">
-      <div className="text-[11.5px] uppercase tracking-[0.08em] text-[#f7f5ea]/52">{label}</div>
-      <div
-        className={`wihub-tabular mt-1.5 text-[24px] sm:text-[26px] font-bold ${
-          accent ? "text-[#ddf477]" : "text-[#f7f5ea]"
-        }`}
-      >
-        {value}
-      </div>
-      {sub && <div className="mt-1 text-[12px] text-[#f7f5ea]/55">{sub}</div>}
-    </div>
-  );
-}
-
-function SectionPanel({
-  title,
-  subtitle,
-  action,
-  children,
-}: {
-  title: string;
-  subtitle?: string;
-  action?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="rounded-2xl border border-[#f7f5ea]/10 bg-[#f7f5ea]/[0.025] p-5 sm:p-6 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-[16px] font-bold text-[#f7f5ea]">{title}</h2>
-          {subtitle && <p className="mt-0.5 text-[12.5px] text-[#f7f5ea]/55">{subtitle}</p>}
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 async function compressTextToGzipBase64(text: string): Promise<string | null> {
   if (typeof CompressionStream === "undefined") return null;
@@ -364,21 +71,40 @@ async function compressTextToGzipBase64(text: string): Promise<string | null> {
 export function AdminDashboardClient({
   adminEmail,
   initialOverview,
+  initialLiveFeed,
 }: {
   adminEmail: string;
   initialOverview: OverviewData;
+  initialLiveFeed: LiveFeedData;
 }) {
-  const [activeTab, setActiveTab] = useState<TabId>("overview");
+  const [activeTab, setActiveTab] = useState<NocTabId>("overview");
   const [range, setRange] = useState<AdminRangeKey>(initialOverview.range);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Live polling & cost-control visibility guard
+  const [pollSec, setPollSec] = useState<PollIntervalSec>(15);
+  const [countdownSec, setCountdownSec] = useState<number>(15);
+  const [isTabHidden, setIsTabHidden] = useState<boolean>(false);
+  const [clockLabel, setClockLabel] = useState<string>("--:--:--");
+  const [lastSyncIso, setLastSyncIso] = useState<string>(
+    initialOverview.generatedAt ?? initialLiveFeed.serverTimeIso
+  );
+
+  // Data per module
   const [overview, setOverview] = useState<OverviewData>(initialOverview);
+  const [liveFeed, setLiveFeed] = useState<LiveFeedData>(initialLiveFeed);
   const [sources, setSources] = useState<SourcesData | null>(null);
   const [reasonFilter, setReasonFilter] = useState<string>("all");
   const [player, setPlayer] = useState<PlayerData | null>(null);
+  const [sessionFilter, setSessionFilter] = useState<"all" | "vod" | "live" | "errors">("all");
   const [stability, setStability] = useState<StabilityData | null>(null);
   const [business, setBusiness] = useState<BusinessData | null>(null);
+  const [ops, setOps] = useState<OpsData | null>(null);
+
+  // Live Feed Terminal filters
+  const [feedSourceFilter, setFeedSourceFilter] = useState<string>("all");
+  const [feedQuery, setFeedQuery] = useState<string>("");
 
   // Remote rules editor state
   const [demotedInput, setDemotedInput] = useState("");
@@ -402,9 +128,11 @@ export function AdminDashboardClient({
   const [exemptReason, setExemptReason] = useState("");
   const [exemptFeedback, setExemptFeedback] = useState<string | null>(null);
 
-  // Manual rollup & 60d/90d retention maintenance state
+  // Manual rollup & 60d/90d/24h retention maintenance state
   const [runningMaintenance, setRunningMaintenance] = useState(false);
-  const [maintenanceFeedback, setMaintenanceFeedback] = useState<string | null>(null);
+  const [maintenanceOutput, setMaintenanceOutput] = useState<string | null>(null);
+
+  const inFlightRef = useRef(false);
 
   const syncRulesEditor = (rules: RemoteRulesConfig) => {
     setDemotedInput(rules.demotedStreamHosts.join("\n"));
@@ -421,145 +149,281 @@ export function AdminDashboardClient({
     }
   }, []);
 
+  const fetchLiveFeedOnly = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    try {
+      const res = await fetch("/api/admin/live-feed?limit=45", { cache: "no-store" });
+      if (res.ok) {
+        const json = (await res.json()) as LiveFeedData;
+        setLiveFeed(json);
+        setLastSyncIso(json.serverTimeIso);
+      }
+    } catch {
+      // Keep previous live feed on transient hiccup
+    } finally {
+      inFlightRef.current = false;
+    }
+  }, []);
+
   const fetchTab = useCallback(
-    async (tab: TabId, r: AdminRangeKey, reason = reasonFilter) => {
-      setLoading(true);
+    async (tab: NocTabId, r: AdminRangeKey, reason = reasonFilter, silent = false) => {
+      if (inFlightRef.current && silent) return;
+      inFlightRef.current = true;
+      if (!silent) setLoading(true);
       setErrorMsg(null);
       try {
         if (tab === "overview") {
-          const res = await fetch(`/api/admin/overview?range=${r}`, { cache: "no-store" });
-          if (!res.ok) throw new Error("Falha ao carregar visão geral.");
-          setOverview((await res.json()) as OverviewData);
+          const [ovRes, feedRes] = await Promise.all([
+            fetch(`/api/admin/overview?range=${r}`, { cache: "no-store" }),
+            fetch("/api/admin/live-feed?limit=45", { cache: "no-store" }),
+          ]);
+          if (!ovRes.ok) throw new Error("HTTP_ERR: /api/admin/overview");
+          setOverview((await ovRes.json()) as OverviewData);
+          if (feedRes.ok) {
+            setLiveFeed((await feedRes.json()) as LiveFeedData);
+          }
+        } else if (tab === "player") {
+          const res = await fetch(`/api/admin/player?range=${r}`, { cache: "no-store" });
+          if (!res.ok) throw new Error("HTTP_ERR: /api/admin/player");
+          setPlayer((await res.json()) as PlayerData);
         } else if (tab === "sources") {
           const res = await fetch(
             `/api/admin/sources?range=${r}&reason=${encodeURIComponent(reason)}`,
             { cache: "no-store" }
           );
-          if (!res.ok) throw new Error("Falha ao carregar fontes e add-ons.");
+          if (!res.ok) throw new Error("HTTP_ERR: /api/admin/sources");
           const json = (await res.json()) as SourcesData;
           setSources(json);
           syncRulesEditor(json.remoteRules);
-        } else if (tab === "player") {
-          const res = await fetch(`/api/admin/player?range=${r}`, { cache: "no-store" });
-          if (!res.ok) throw new Error("Falha ao carregar métricas de player e IPTV.");
-          setPlayer((await res.json()) as PlayerData);
         } else if (tab === "stability") {
           const res = await fetch(`/api/admin/stability?range=${r}`, { cache: "no-store" });
-          if (!res.ok) throw new Error("Falha ao carregar métricas de estabilidade.");
+          if (!res.ok) throw new Error("HTTP_ERR: /api/admin/stability");
           setStability((await res.json()) as StabilityData);
         } else if (tab === "business") {
           const res = await fetch(`/api/admin/business?range=${r}`, { cache: "no-store" });
-          if (!res.ok) throw new Error("Falha ao carregar métricas de negócio.");
+          if (!res.ok) throw new Error("HTTP_ERR: /api/admin/business");
           setBusiness((await res.json()) as BusinessData);
+        } else if (tab === "ops") {
+          const res = await fetch("/api/admin/ops", { cache: "no-store" });
+          if (!res.ok) throw new Error("HTTP_ERR: /api/admin/ops");
+          setOps((await res.json()) as OpsData);
           await loadExemptUsers(exemptQuery);
         }
+        setLastSyncIso(new Date().toISOString());
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : "Erro ao carregar dados.");
+        if (!silent) {
+          setErrorMsg(err instanceof Error ? err.message : "Erro ao consultar telemetria.");
+        }
       } finally {
-        setLoading(false);
+        inFlightRef.current = false;
+        if (!silent) setLoading(false);
       }
     },
     [exemptQuery, loadExemptUsers, reasonFilter]
   );
 
+  // Fetch when tab, range or reasonFilter changes
   useEffect(() => {
-    void fetchTab(activeTab, range, reasonFilter);
+    void fetchTab(activeTab, range, reasonFilter, false);
   }, [activeTab, range, reasonFilter, fetchTab]);
 
-  const handleSaveRemoteRules = async (override?: {
-    demotedStreamHosts?: string[];
-    blockedStreamHosts?: string[];
-    deadIptvHosts?: string[];
-  }) => {
+  // Live clock (1s tick) + visibility-aware cost-controlled polling
+  useEffect(() => {
+    const updateClock = () => {
+      setClockLabel(
+        new Date().toLocaleTimeString("pt-BR", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })
+      );
+    };
+    updateClock();
+    const handleVisibility = () => {
+      const hidden = document.visibilityState === "hidden";
+      setIsTabHidden(hidden);
+      if (!hidden && pollSec > 0) {
+        setCountdownSec(pollSec);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    const id = window.setInterval(() => {
+      updateClock();
+      if (document.visibilityState === "hidden" || pollSec === 0) return;
+      setCountdownSec((prev) => {
+        if (prev <= 1) {
+          // Cost guardrail: 5s mode ONLY hits the ultra-light /api/admin/live-feed endpoint.
+          // Tab 06 (ops/database) is NEVER queried in automatic polling loops.
+          if (pollSec === 5) {
+            void fetchLiveFeedOnly();
+          } else if (activeTab !== "ops") {
+            void fetchTab(activeTab, range, reasonFilter, true);
+          } else {
+            void fetchLiveFeedOnly();
+          }
+          return pollSec;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [activeTab, fetchLiveFeedOnly, fetchTab, pollSec, range, reasonFilter]);
+
+  useEffect(() => {
+    setCountdownSec(pollSec);
+  }, [pollSec]);
+
+  // Keyboard shortcuts: 1-6 switch tabs, R refresh, L toggle live polling
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName ?? "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
+      if (e.key >= "1" && e.key <= "6") {
+        const idx = Number(e.key) - 1;
+        if (TABS[idx]) {
+          e.preventDefault();
+          setActiveTab(TABS[idx].id);
+        }
+      } else if (e.key === "r" || e.key === "R") {
+        e.preventDefault();
+        void fetchTab(activeTab, range, reasonFilter, false);
+      } else if (e.key === "l" || e.key === "L") {
+        e.preventDefault();
+        setPollSec((prev) => (prev === 0 ? 15 : 0));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeTab, fetchTab, range, reasonFilter]);
+
+  // Handlers
+  const handleSaveRemoteRules = async () => {
     setSavingRules(true);
     setRulesFeedback(null);
     try {
-      const payload = {
-        demotedStreamHosts: override?.demotedStreamHosts ?? demotedInput,
-        blockedStreamHosts: override?.blockedStreamHosts ?? blockedInput,
-        deadIptvHosts: override?.deadIptvHosts ?? deadIptvInput,
-        notes: rulesNotes,
-      };
+      const splitLines = (v: string) =>
+        v
+          .split(/[\r\n,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
       const res = await fetch("/api/admin/remote-rules", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          demotedStreamHosts: splitLines(demotedInput),
+          blockedStreamHosts: splitLines(blockedInput),
+          deadIptvHosts: splitLines(deadIptvInput),
+          notes: rulesNotes,
+        }),
       });
       const json = (await res.json()) as { ok?: boolean; rules?: RemoteRulesConfig; error?: string };
-      if (!res.ok || !json.rules) throw new Error(json.error || "Erro ao salvar regras.");
-      syncRulesEditor(json.rules);
-      setSources((prev) => (prev ? { ...prev, remoteRules: json.rules! } : prev));
-      setRulesFeedback(`Regras v${json.rules.version} salvas e publicadas para /api/tv/config.`);
-    } catch (err) {
-      setRulesFeedback(err instanceof Error ? err.message : "Erro ao salvar regras.");
+      if (!res.ok || !json.ok || !json.rules) {
+        setRulesFeedback(`ERR: ${json.error || "Falha ao salvar regras remotas."}`);
+      } else {
+        syncRulesEditor(json.rules);
+        setSources((prev) => (prev ? { ...prev, remoteRules: json.rules! } : prev));
+        setRulesFeedback(`OK :: RULES v${json.rules.version} PUBLICADAS EM /api/tv/config`);
+      }
+    } catch {
+      setRulesFeedback("ERR :: FALHA DE REDE AO SALVAR REGRAS");
     } finally {
       setSavingRules(false);
     }
   };
 
-  const quickMitigateHost = async (host: string, target: "demote" | "block") => {
+  const quickMitigateHost = async (host: string, action: "demote" | "block") => {
     if (!sources) return;
-    const demoted = new Set(sources.remoteRules.demotedStreamHosts);
-    const blocked = new Set(sources.remoteRules.blockedStreamHosts);
-    if (target === "block") {
-      blocked.add(host);
-      demoted.delete(host);
-    } else {
-      demoted.add(host);
+    const current = sources.remoteRules;
+    const nextDemoted =
+      action === "demote"
+        ? Array.from(new Set([...current.demotedStreamHosts, host]))
+        : current.demotedStreamHosts.filter((h) => h !== host);
+    const nextBlocked =
+      action === "block"
+        ? Array.from(new Set([...current.blockedStreamHosts, host]))
+        : current.blockedStreamHosts;
+
+    setDemotedInput(nextDemoted.join("\n"));
+    setBlockedInput(nextBlocked.join("\n"));
+    setSavingRules(true);
+    setRulesFeedback(null);
+    try {
+      const res = await fetch("/api/admin/remote-rules", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          demotedStreamHosts: nextDemoted,
+          blockedStreamHosts: nextBlocked,
+          deadIptvHosts: current.deadIptvHosts,
+          notes: `NOC 1-click ${action}: ${host}`,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; rules?: RemoteRulesConfig; error?: string };
+      if (res.ok && json.rules) {
+        syncRulesEditor(json.rules);
+        setSources((prev) => (prev ? { ...prev, remoteRules: json.rules! } : prev));
+        setRulesFeedback(`OK :: HOST "${host}" ${action.toUpperCase()} -> RULES v${json.rules.version}`);
+      }
+    } finally {
+      setSavingRules(false);
     }
-    await handleSaveRemoteRules({
-      demotedStreamHosts: Array.from(demoted),
-      blockedStreamHosts: Array.from(blocked),
-      deadIptvHosts: sources.remoteRules.deadIptvHosts,
-    });
   };
 
   const handleUploadMapping = async () => {
     if (!mappingFile) {
-      setMappingFeedback("Selecione um arquivo mapping.txt gerado pelo R8.");
+      setMappingFeedback("ERR :: SELECIONE O ARQUIVO mapping.txt ANTES DE ENVIAR");
       return;
     }
     setUploadingMapping(true);
     setMappingFeedback(null);
     try {
       const rawText = await mappingFile.text();
-      const gzipBase64 = await compressTextToGzipBase64(rawText);
-      const body = gzipBase64
+      const gzipB64 = await compressTextToGzipBase64(rawText);
+      const bodyPayload = gzipB64
         ? {
             versionCode: Number(mappingVersionCode),
-            appVersion: mappingAppVersion,
-            mappingGzipBase64: gzipBase64,
-            filterCritical: true,
+            appVersion: mappingAppVersion.trim(),
+            mappingGzipBase64: gzipB64,
+            filterCriticalOnly: true,
           }
         : {
             versionCode: Number(mappingVersionCode),
-            appVersion: mappingAppVersion,
+            appVersion: mappingAppVersion.trim(),
             mappingText: rawText,
-            filterCritical: true,
+            filterCriticalOnly: true,
           };
 
       const res = await fetch("/api/admin/mappings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(bodyPayload),
       });
       const json = (await res.json()) as {
         ok?: boolean;
         keptClasses?: number;
         totalClasses?: number;
-        sizeBytes?: number;
+        storedBytes?: number;
         error?: string;
       };
-      if (!res.ok) throw new Error(json.error || "Erro ao enviar mapping.");
-      setMappingFeedback(
-        `Mapping salvo (${json.keptClasses ?? 0}/${json.totalClasses ?? 0} classes críticas, ${Math.round(
-          (json.sizeBytes ?? 0) / 1024
-        )} KB).`
-      );
-      setMappingFile(null);
-      await fetchTab("stability", range);
-    } catch (err) {
-      setMappingFeedback(err instanceof Error ? err.message : "Erro ao enviar mapping.");
+      if (!res.ok || !json.ok) {
+        setMappingFeedback(`ERR :: ${json.error || "Falha ao enviar mapping.txt"}`);
+      } else {
+        setMappingFeedback(
+          `OK :: MAPPING SALVO (${json.keptClasses}/${json.totalClasses} classes · ${Math.round(
+            (json.storedBytes ?? 0) / 1024
+          )} KB)`
+        );
+        setMappingFile(null);
+        await fetchTab("stability", range, reasonFilter, false);
+      }
+    } catch {
+      setMappingFeedback("ERR :: FALHA AO PROCESSAR/ENVIAR mapping.txt");
     } finally {
       setUploadingMapping(false);
     }
@@ -578,7 +442,7 @@ export function AdminDashboardClient({
     } else {
       setRetracedMap((prev) => ({
         ...prev,
-        [fingerprint]: `Erro: ${json.error || "mapping não encontrado"}`,
+        [fingerprint]: `ERR: ${json.error || "mapping não encontrado"}`,
       }));
     }
   };
@@ -593,375 +457,718 @@ export function AdminDashboardClient({
     const json = (await res.json()) as { ok?: boolean; error?: string };
     if (res.ok) {
       setExemptFeedback(
-        nextValue ? "Isenção concedida e registrada em admin_audit_logs." : "Isenção revogada e registrada."
+        nextValue ? "OK :: IS_EXEMPT=TRUE GRAVADO EM admin_audit_logs" : "OK :: IS_EXEMPT=FALSE REVOGADO"
       );
       setExemptReason("");
       await loadExemptUsers(exemptQuery);
-      await fetchTab("business", range);
+      await fetchTab("ops", range, reasonFilter, false);
     } else {
-      setExemptFeedback(json.error || "Erro ao atualizar isenção.");
+      setExemptFeedback(`ERR :: ${json.error || "Falha ao atualizar isenção."}`);
     }
   };
 
   const handleRunMaintenance = async () => {
     setRunningMaintenance(true);
-    setMaintenanceFeedback(null);
+    setMaintenanceOutput(null);
     try {
       const res = await fetch("/api/admin/maintenance", { method: "POST" });
-      const json = (await res.json()) as {
-        ok?: boolean;
-        rollupRowsUpserted?: number;
-        purged?: Record<string, number>;
-        error?: string;
-      };
-      if (!res.ok || !json.ok) {
-        setMaintenanceFeedback(json.error || "Erro ao executar manutenção.");
-      } else {
-        const totalPurged = Object.values(json.purged ?? {}).reduce((acc, n) => acc + Number(n || 0), 0);
-        setMaintenanceFeedback(
-          `Concluído: ${json.rollupRowsUpserted ?? 0} rollup(s) diário(s) atualizados e ${totalPurged} registro(s) expirado(s) removido(s) (>60d bruto / >90d crashes).`
-        );
-        await fetchTab("business", range);
+      const json = (await res.json()) as Record<string, unknown>;
+      setMaintenanceOutput(JSON.stringify(json, null, 2));
+      if (res.ok && json.ok) {
+        await fetchTab("ops", range, reasonFilter, false);
       }
     } catch {
-      setMaintenanceFeedback("Falha de rede ao executar manutenção.");
+      setMaintenanceOutput('{"ok": false, "error": "NETWORK_ERROR"}');
     } finally {
       setRunningMaintenance(false);
     }
   };
 
+  const handleExportCurrent = (format: "json" | "csv") => {
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    const baseName = `wihub-noc-${activeTab}-${range}-${stamp}`;
+    const payload =
+      activeTab === "overview"
+        ? { overview, liveFeed }
+        : activeTab === "player"
+        ? player
+        : activeTab === "sources"
+        ? sources
+        : activeTab === "stability"
+        ? stability
+        : activeTab === "business"
+        ? business
+        : ops;
+
+    if (!payload) return;
+    if (format === "json") {
+      downloadJsonFile(`${baseName}.json`, payload);
+      return;
+    }
+
+    // Pick primary tabular array for CSV export based on active module
+    let rows: Array<Record<string, unknown>> = [];
+    if (activeTab === "overview") {
+      rows = liveFeed.items as unknown as Array<Record<string, unknown>>;
+    } else if (activeTab === "player" && player) {
+      rows = player.recentSessions as unknown as Array<Record<string, unknown>>;
+    } else if (activeTab === "sources" && sources) {
+      rows = sources.addonHealth as unknown as Array<Record<string, unknown>>;
+    } else if (activeTab === "stability" && stability) {
+      rows = stability.fleet as unknown as Array<Record<string, unknown>>;
+    } else if (activeTab === "business" && business) {
+      rows = business.originAttribution as unknown as Array<Record<string, unknown>>;
+    } else if (activeTab === "ops" && ops) {
+      rows = ops.database.tables as unknown as Array<Record<string, unknown>>;
+    }
+    if (rows.length > 0) {
+      downloadCsvFile(`${baseName}.csv`, rows);
+    } else {
+      downloadJsonFile(`${baseName}.json`, payload);
+    }
+  };
+
+  const jumpFromAlert = (alert: AdminAlert) => {
+    if (alert.area === "sources") setActiveTab("sources");
+    else if (alert.area === "stability") setActiveTab("stability");
+    else setActiveTab("ops");
+  };
+
+  // Filtered Live Feed
+  const filteredFeedItems = useMemo(() => {
+    const q = feedQuery.trim().toLowerCase();
+    return liveFeed.items.filter((item) => {
+      if (feedSourceFilter !== "all" && item.source !== feedSourceFilter) return false;
+      if (q) {
+        const hay = `${item.kind} ${item.host} ${item.summary} ${item.meta}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [feedQuery, feedSourceFilter, liveFeed.items]);
+
+  // Filtered Playback Sessions
+  const filteredSessions = useMemo(() => {
+    if (!player) return [];
+    return player.recentSessions.filter((s) => {
+      if (sessionFilter === "vod") return s.mode === "vod";
+      if (sessionFilter === "live") return s.mode === "live";
+      if (sessionFilter === "errors") return Boolean(s.errorCode || s.abandonedBeforePlay || s.stallTimeoutCount > 0);
+      return true;
+    });
+  }, [player, sessionFilter]);
+
+  const hasCriticalAlert = overview.alerts.some((a) => a.severity === "critical");
+  const hasAnyAlert = overview.alerts.length > 0;
+  const masterLedStatus = isTabHidden
+    ? "warn"
+    : hasCriticalAlert
+    ? "crit"
+    : pollSec === 0
+    ? "off"
+    : "ok";
+
+  const stickinessPct =
+    overview.devices.mauDevices > 0
+      ? Math.round((overview.devices.dauDevices / overview.devices.mauDevices) * 100)
+      : 0;
+  const arrProjectedCents = overview.entitlements.mrrCents * 12;
+
+  // Trend arrays for Overview sparklines
+  const sparkDevices = overview.trends.map((t) => t.activeDevices);
+  const sparkSessions = overview.trends.map((t) => t.sessions);
+  const sparkTtff = overview.trends.map((t) => t.ttffP50Ms ?? 0).filter((v) => v > 0);
+  const sparkCrashes = overview.trends.map((t) => t.crashes);
+
   return (
-    <div className="mx-auto max-w-[1220px] px-5 py-8 sm:px-8 space-y-6">
-      {/* Top Bar */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#f7f5ea]/10 pb-5">
-        <div>
-          <div className="wihub-kicker">
-            <span className="wihub-dot" />
-            <span>Admin · Auditoria First-Party</span>
-          </div>
-          <h1 className="wihub-heading mt-1.5 text-[28px] sm:text-[32px] font-bold text-[#f7f5ea]">
-            Centro de Controle WiHub
-          </h1>
-          <p className="mt-1 text-[12.5px] text-[#f7f5ea]/55">
-            Operando como <span className="text-[#f7f5ea]/85">{adminEmail}</span> · Telemetria técnica isolada de PII · Retenção bruta 60d
-          </p>
-        </div>
+    <div className="noc-shell min-h-dvh w-full bg-[#000000] text-[#e6e6e6] flex flex-col">
+      {/* ================= TOP TELEMETRY COMMAND BAR (STICKY) ================= */}
+      <header className="sticky top-0 z-40 border-b border-[#222222] bg-[#050505]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          {/* Left: System identity & live status LED */}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2 border border-[#222222] bg-[#000000] px-2.5 py-1">
+              <NocLed status={masterLedStatus} blink={pollSec > 0 || hasCriticalAlert} />
+              <span className="text-[11px] font-bold tracking-[0.14em] text-[#ffffff]">
+                {isTabHidden
+                  ? "PAUSED [BG]"
+                  : hasCriticalAlert
+                  ? "ALERTA CRIT"
+                  : pollSec > 0
+                  ? "LIVE"
+                  : "MANUAL"}
+              </span>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {(["24h", "7d", "30d"] as AdminRangeKey[]).map((r) => (
+            <div className="flex items-center gap-2 text-[11px] truncate">
+              <span className="font-bold tracking-[0.14em] text-[#ddf477]">WIHUB::NOC</span>
+              <span className="text-[#333333]">|</span>
+              <span className="hidden sm:inline text-[#808080]">PROD·NEON·IAD1</span>
+              <span className="hidden lg:inline text-[#333333]">|</span>
+              <span className="hidden lg:inline text-[#707070]">{adminEmail}</span>
+            </div>
+          </div>
+
+          {/* Right: Live clock, polling, range, export & portal exit */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+            <div className="hidden md:flex items-center gap-2 border border-[#1c1c1c] bg-[#000000] px-2 py-1 text-[#999999]">
+              <span className="text-[#00d4ff]">{clockLabel} BRT</span>
+              <span className="text-[#333333]">/</span>
+              <span>
+                {pollSec === 0
+                  ? "POLL OFF"
+                  : isTabHidden
+                  ? "BG HOLD"
+                  : `NEXT ${String(countdownSec).padStart(2, "0")}s`}
+              </span>
+            </div>
+
+            {/* Poll selector */}
+            <div className="flex border border-[#222222] bg-[#000000]" title="Auto-refresh (pausa automaticamente em aba oculta; 5s consulta apenas /api/admin/live-feed)">
+              {([0, 5, 15, 30] as PollIntervalSec[]).map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => setPollSec(sec)}
+                  className={`px-2 py-1 font-bold uppercase tracking-[0.08em] border-r last:border-r-0 border-[#1c1c1c] ${
+                    pollSec === sec
+                      ? sec === 0
+                        ? "bg-[#222222] text-[#ffffff]"
+                        : "bg-[#00ff88] text-[#000000]"
+                      : "text-[#777777] hover:text-[#e6e6e6]"
+                  }`}
+                >
+                  {sec === 0 ? "OFF" : sec === 5 ? "5S·FEED" : `${sec}S`}
+                </button>
+              ))}
+            </div>
+
+            {/* Time window selector */}
+            <div className="flex border border-[#222222] bg-[#000000]">
+              {(["24h", "7d", "30d"] as AdminRangeKey[]).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRange(r)}
+                  className={`px-2 py-1 font-bold uppercase tracking-[0.08em] border-r last:border-r-0 border-[#1c1c1c] ${
+                    range === r
+                      ? "bg-[#ddf477] text-[#000000]"
+                      : "text-[#808080] hover:text-[#ffffff]"
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+
             <button
-              key={r}
               type="button"
-              onClick={() => setRange(r)}
-              className={`rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold transition ${
-                range === r
-                  ? "bg-[#ddf477] text-[#081413]"
-                  : "border border-[#f7f5ea]/15 text-[#f7f5ea]/75 hover:border-[#f7f5ea]/35"
-              }`}
+              onClick={() => void fetchTab(activeTab, range, reasonFilter, false)}
+              className="border border-[#2a2a2a] bg-[#0a0a0a] px-2.5 py-1 font-bold uppercase tracking-[0.08em] text-[#e6e6e6] hover:border-[#ddf477] hover:text-[#ddf477]"
+              title="Atualizar módulo atual (Tecla R)"
             >
-              {r}
+              {loading ? "SYNC..." : "SYNC"}
             </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => void fetchTab(activeTab, range)}
-            className="rounded-full border border-[#f7f5ea]/18 px-4 py-1.5 text-[12.5px] font-medium text-[#f7f5ea] hover:bg-[#f7f5ea]/10 transition"
-          >
-            {loading ? "Atualizando..." : "Atualizar"}
-          </button>
-        </div>
-      </div>
 
-      {/* Active Alerts Banner */}
-      {overview.alerts.length > 0 && (
-        <div className="rounded-2xl border border-amber-400/30 bg-amber-500/[0.08] p-4 space-y-2">
-          <div className="text-[12px] font-bold uppercase tracking-[0.08em] text-amber-300">
-            Alertas ativos ({overview.alerts.length})
+            <button
+              type="button"
+              onClick={() => handleExportCurrent("json")}
+              className="hidden sm:inline-block border border-[#222222] bg-[#000000] px-2 py-1 font-semibold uppercase text-[#888888] hover:border-[#00d4ff] hover:text-[#00d4ff]"
+            >
+              JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportCurrent("csv")}
+              className="hidden sm:inline-block border border-[#222222] bg-[#000000] px-2 py-1 font-semibold uppercase text-[#888888] hover:border-[#00d4ff] hover:text-[#00d4ff]"
+            >
+              CSV
+            </button>
+            <Link
+              href="/conta"
+              className="border border-[#222222] bg-[#000000] px-2 py-1 font-semibold uppercase text-[#888888] hover:border-[#ffffff] hover:text-[#ffffff]"
+            >
+              ← PORTAL
+            </Link>
           </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {overview.alerts.map((al) => (
-              <div
-                key={al.id}
-                className={`rounded-xl border px-3.5 py-2.5 text-[13px] ${
-                  al.severity === "critical"
-                    ? "border-rose-400/35 bg-rose-500/10 text-rose-100"
-                    : "border-amber-300/25 bg-black/20 text-[#f7f5ea]/90"
+        </div>
+
+        {/* ================= 6-MODULE NAVIGATION BAR ================= */}
+        <nav className="flex overflow-x-auto border-t border-[#1c1c1c] bg-[#000000]">
+          {TABS.map((t) => {
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                className={`flex items-center gap-2 whitespace-nowrap border-r border-[#1c1c1c] px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.1em] transition-colors ${
+                  active
+                    ? "bg-[#ddf477] text-[#000000]"
+                    : "bg-[#000000] text-[#888888] hover:bg-[#0c0c0c] hover:text-[#ffffff]"
                 }`}
               >
-                <div className="font-semibold">{al.title}</div>
-                <div className="text-[12px] opacity-75">{al.detail}</div>
-              </div>
+                <span className={active ? "text-[#000000]/70" : "text-[#555555]"}>[{t.num}]</span>
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+          <div className="ml-auto hidden xl:flex items-center gap-3 px-3 text-[10px] text-[#555555] whitespace-nowrap">
+            <span>KEYS: [1-6] MOD · [R] SYNC · [L] LIVE</span>
+            <span>|</span>
+            <span>LAST SYNC {fmtTimeOnly(lastSyncIso)}</span>
+          </div>
+        </nav>
+      </header>
+
+      {/* ================= ACTIVE INCIDENT TICKER STRIP ================= */}
+      {hasAnyAlert && (
+        <div
+          className={`border-b px-3 py-2 ${
+            hasCriticalAlert
+              ? "border-[#ff3355] bg-[#160307]"
+              : "border-[#ffb000]/60 bg-[#140d00]"
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 pr-2 border-r border-[#333333]">
+              <NocLed status={hasCriticalAlert ? "crit" : "warn"} blink />
+              <span
+                className={`text-[10.5px] font-bold uppercase tracking-[0.14em] ${
+                  hasCriticalAlert ? "text-[#ff3355]" : "text-[#ffb000]"
+                }`}
+              >
+                INCIDENTS ({overview.alerts.length})
+              </span>
+            </div>
+            {overview.alerts.map((al) => (
+              <button
+                key={al.id}
+                type="button"
+                onClick={() => jumpFromAlert(al)}
+                className={`flex items-center gap-2 border px-2 py-0.5 text-left text-[11px] hover:brightness-125 ${
+                  al.severity === "critical"
+                    ? "border-[#ff3355]/60 bg-[#000000] text-[#ff8a9b]"
+                    : "border-[#ffb000]/50 bg-[#000000] text-[#ffd166]"
+                }`}
+              >
+                <span className="font-bold uppercase">[{al.severity === "critical" ? "CRIT" : "WARN"}]</span>
+                <span className="text-[#f0f0f0]">{al.title}</span>
+                <span className="hidden lg:inline text-[#888888]">— {al.detail}</span>
+              </button>
             ))}
           </div>
         </div>
       )}
 
-      {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-2">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setActiveTab(t.id)}
-            className={`rounded-xl px-4 py-2 text-[13.5px] font-semibold transition ${
-              activeTab === t.id
-                ? "bg-[#f7f5ea] text-[#081413]"
-                : "border border-[#f7f5ea]/12 bg-[#f7f5ea]/[0.03] text-[#f7f5ea]/75 hover:text-[#f7f5ea]"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
       {errorMsg && (
-        <div className="rounded-xl border border-rose-400/35 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-200">
-          {errorMsg}
+        <div className="border-b border-[#ff3355] bg-[#1a0508] px-4 py-2 text-[11.5px] text-[#ff6b81]">
+          [ERROR] {errorMsg}
         </div>
       )}
 
-      {/* TAB 1: OVERVIEW */}
-      {activeTab === "overview" && (
-        <div className="space-y-6">
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            <MetricCard
-              label="TVs Ativas (DAU / WAU / MAU)"
-              value={`${overview.devices.dauDevices} / ${overview.devices.wauDevices} / ${overview.devices.mauDevices}`}
-              sub={`${overview.devices.activeTotal} TVs vinculadas · ${overview.devices.dauAccounts} contas DAU`}
-              accent
-            />
-            <MetricCard
-              label={`Receita confirmada (${range})`}
-              value={fmtBrl(overview.revenue.revenueCents)}
-              sub={`${overview.revenue.approvedCount} apoios · ticket médio ${fmtBrl(overview.revenue.avgTicketCents)}`}
-            />
-            <MetricCard
-              label="MRR Recorrente Ativo"
-              value={fmtBrl(overview.entitlements.mrrCents)}
-              sub={`${overview.entitlements.recurringActiveCount} assinatura(s) recorrente(s)`}
-              accent
-            />
-            <MetricCard
-              label="Base de Contas"
-              value={overview.users.total}
-              sub={`+${overview.users.newInRange} novas em ${range} · ${overview.users.exempt} isentas`}
-            />
-          </div>
+      {/* ================= MAIN WORKSPACE ================= */}
+      <main className="flex-1 w-full max-w-[1600px] mx-auto p-3 space-y-3">
+        {/* ================================================================ */}
+        {/* MODULE 01: NOC OVERVIEW                                          */}
+        {/* ================================================================ */}
+        {activeTab === "overview" && (
+          <div className="space-y-3">
+            {/* 8-Cell Executive + SRE Strip */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              <NocKpiCell
+                code="SYS.01"
+                label="ONLINE / DAU / WAU / MAU"
+                value={`${overview.devices.onlineNow} · ${overview.devices.dauDevices}/${overview.devices.wauDevices}/${overview.devices.mauDevices}`}
+                sub={`${overview.devices.activeTotal} TVs · Stickiness DAU/MAU ${stickinessPct}%`}
+                tone="ok"
+                led={overview.devices.onlineNow > 0 ? "ok" : "off"}
+                sparkline={sparkDevices}
+                sparkColor="#00ff88"
+              />
+              <NocKpiCell
+                code="QOE.01"
+                label="PLAY SUCCESS SLA"
+                value={overview.quality.playSuccessPct != null ? `${overview.quality.playSuccessPct}%` : "—"}
+                sub={`${overview.quality.totalSessions} sessões · ${overview.quality.watchedHours}h assistidas`}
+                tone={
+                  overview.quality.playSuccessPct == null
+                    ? "default"
+                    : overview.quality.playSuccessPct >= 90
+                    ? "ok"
+                    : overview.quality.playSuccessPct >= 70
+                    ? "warn"
+                    : "crit"
+                }
+                sparkline={sparkSessions}
+                sparkColor="#ddf477"
+              />
+              <NocKpiCell
+                code="QOE.02"
+                label="TTFF MEDIANO (P50)"
+                value={fmtMs(overview.quality.ttffP50Ms)}
+                sub="Intenção Play → 1º frame no ExoPlayer"
+                tone={
+                  overview.quality.ttffP50Ms == null
+                    ? "default"
+                    : overview.quality.ttffP50Ms >= 8000
+                    ? "crit"
+                    : overview.quality.ttffP50Ms >= 4000
+                    ? "warn"
+                    : "ok"
+                }
+                sparkline={sparkTtff}
+                sparkColor="#00d4ff"
+              />
+              <NocKpiCell
+                code="TV.01"
+                label="COLD START (P50)"
+                value={fmtMs(overview.quality.coldStartP50Ms)}
+                sub={`${overview.quality.coldStartBoots} boots · ${overview.quality.coldStartHitCap6s} bateram cap 6s`}
+                tone={
+                  overview.quality.coldStartHitCap6s > 0
+                    ? "warn"
+                    : overview.quality.coldStartP50Ms != null
+                    ? "ok"
+                    : "default"
+                }
+                led={overview.quality.coldStartHitCap6s > 0 ? "warn" : "ok"}
+              />
+              <NocKpiCell
+                code="STB.01"
+                label="CRASH-FREE DEVICES"
+                value={`${overview.quality.crashFreeDevicesPct}%`}
+                sub={`${overview.quality.totalCrashes} crash/ANR/LMK em ${overview.quality.impactedCrashDevices} TV(s)`}
+                tone={overview.quality.totalCrashes === 0 ? "ok" : "crit"}
+                led={overview.quality.totalCrashes === 0 ? "ok" : "crit"}
+                sparkline={sparkCrashes}
+                sparkColor="#ff3355"
+              />
+              <NocKpiCell
+                code="BIZ.01"
+                label={`RECEITA PROD (${range})`}
+                value={fmtBrl(overview.revenue.revenueCents)}
+                sub={`${overview.revenue.approvedCount} prod · ticket ${fmtBrl(overview.revenue.avgTicketCents)} · sandbox: ${overview.revenue.sandboxApprovedCount} (${fmtBrl(overview.revenue.sandboxRevenueCents)})`}
+                tone="lime"
+              />
+              <NocKpiCell
+                code="BIZ.02"
+                label="MRR / ARR PROJETADO"
+                value={fmtBrl(overview.entitlements.mrrCents)}
+                sub={`ARR ${fmtBrl(arrProjectedCents)} · ${overview.entitlements.recurringActiveCount} recorrente(s)`}
+                tone="info"
+              />
+              <NocKpiCell
+                code="SRC.01"
+                label={`SEM FONTE (${range})`}
+                value={overview.quality.missingSourceAttempts}
+                sub={`${overview.users.total} contas (+${overview.users.newInRange} novas · ${overview.users.exempt} isentas)`}
+                tone={overview.quality.missingSourceAttempts > 0 ? "warn" : "default"}
+              />
+            </div>
 
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            <MetricCard
-              label="TVs Crash-Free"
-              value={`${overview.quality.crashFreeDevicesPct}%`}
-              sub={`${overview.quality.totalCrashes} crash/ANR/LMK em ${overview.quality.impactedCrashDevices} TV(s)`}
-            />
-            <MetricCard
-              label="Taxa de Sucesso no Play"
-              value={overview.quality.playSuccessPct != null ? `${overview.quality.playSuccessPct}%` : "—"}
-              sub={`${overview.quality.totalSessions} sessões · ${overview.quality.watchedHours}h assistidas`}
-            />
-            <MetricCard
-              label="TTFF Mediano (p50)"
-              value={fmtMs(overview.quality.ttffP50Ms)}
-              sub="Tempo até o 1º frame no player"
-            />
-            <MetricCard
-              label={`Tentativas Sem Fonte (${range})`}
-              value={overview.quality.missingSourceAttempts}
-              sub="Títulos/canais que falharam ou vieram sem fonte"
-            />
-          </div>
-
-          <div className="grid gap-5 lg:grid-cols-2">
-            <SectionPanel title="Distribuição de Licenças" subtitle="Estado atual das contas no Neon Postgres">
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                <div className="rounded-xl bg-black/25 p-3">
-                  <div className="text-[11px] text-[#f7f5ea]/50">TRIAL</div>
-                  <div className="wihub-tabular text-[20px] font-bold text-[#f7f5ea]">{overview.entitlements.trial}</div>
-                </div>
-                <div className="rounded-xl bg-black/25 p-3">
-                  <div className="text-[11px] text-[#f7f5ea]/50">ATIVO PAGO</div>
-                  <div className="wihub-tabular text-[20px] font-bold text-[#ddf477]">{overview.entitlements.activePaid}</div>
-                </div>
-                <div className="rounded-xl bg-black/25 p-3">
-                  <div className="text-[11px] text-[#f7f5ea]/50">CARÊNCIA 7D</div>
-                  <div className="wihub-tabular text-[20px] font-bold text-amber-300">{overview.entitlements.gracePeriod}</div>
-                </div>
-                <div className="rounded-xl bg-black/25 p-3">
-                  <div className="text-[11px] text-[#f7f5ea]/50">PAUSADO</div>
-                  <div className="wihub-tabular text-[20px] font-bold text-[#f7f5ea]/70">{overview.entitlements.paused}</div>
-                </div>
-                <div className="rounded-xl bg-black/25 p-3">
-                  <div className="text-[11px] text-[#f7f5ea]/50">ISENTO</div>
-                  <div className="wihub-tabular text-[20px] font-bold text-[#f7f5ea]">{overview.entitlements.exempt}</div>
-                </div>
-              </div>
-            </SectionPanel>
-
-            <SectionPanel title="Versões do APK no Parque" subtitle="Dispositivos ativos por app_version">
-              {overview.versions.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Nenhum dispositivo registrado ainda.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[13px]">
-                    <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
-                      <tr>
-                        <th className="py-2 pr-3">Versão</th>
-                        <th className="py-2 px-3">TVs totais</th>
-                        <th className="py-2 pl-3">Ativas (7d)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
-                      {overview.versions.map((v) => (
-                        <tr key={v.appVersion}>
-                          <td className="py-2 pr-3 font-medium text-[#f7f5ea]">{v.appVersion}</td>
-                          <td className="py-2 px-3 text-[#f7f5ea]/75">{v.devices}</td>
-                          <td className="py-2 pl-3 text-[#ddf477]">{v.active7d}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </SectionPanel>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: SOURCES & MISSING TITLES */}
-      {activeTab === "sources" && (
-        <div className="space-y-6">
-          <SectionPanel
-            title="Top Filmes e Séries Sem Fonte (Demanda Frustrada)"
-            subtitle="Títulos que os usuários tentaram assistir e não conseguiram reproduzir — sem PII"
-            action={
-              <select
-                value={reasonFilter}
-                onChange={(e) => setReasonFilter(e.target.value)}
-                className="rounded-xl border border-[#f7f5ea]/18 bg-[#0b1214] px-3 py-1.5 text-[12.5px] text-[#f7f5ea]"
-              >
-                {Object.entries(REASON_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            }
-          >
-            {!sources || sources.missingRanking.length === 0 ? (
-              <p className="text-[13px] text-[#f7f5ea]/50">
-                Nenhum registro de título sem fonte neste período (os dados da TV começam a chegar na Etapa 2).
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[13px]">
-                  <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
-                    <tr>
-                      <th className="py-2 pr-3">Título</th>
-                      <th className="py-2 px-3">ID / Tipo</th>
-                      <th className="py-2 px-3">Motivo</th>
-                      <th className="py-2 px-3">Tentativas</th>
-                      <th className="py-2 px-3">TVs</th>
-                      <th className="py-2 pl-3">Última vez</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
-                    {sources.missingRanking.map((m) => (
-                      <tr key={`${m.contentId}-${m.reason}`}>
-                        <td className="py-2 pr-3 font-medium text-[#f7f5ea]">{m.title}</td>
-                        <td className="py-2 px-3 text-[#f7f5ea]/65">
-                          {m.contentId} · {m.mediaType}
-                        </td>
-                        <td className="py-2 px-3 text-amber-300">{REASON_LABELS[m.reason] ?? m.reason}</td>
-                        <td className="py-2 px-3 font-semibold text-[#ddf477]">{m.attempts}</td>
-                        <td className="py-2 px-3 text-[#f7f5ea]/75">{m.uniqueDevices}</td>
-                        <td className="py-2 pl-3 text-[#f7f5ea]/55">{fmtDateTime(m.lastSeenAt)}</td>
-                      </tr>
+            {/* Live Telemetry Terminal */}
+            <NocPanel
+              code="// 01.1"
+              title="LIVE TELEMETRY STREAM"
+              subtitle={`${filteredFeedItems.length} eventos · zero-PII · auto-pausa em background`}
+              status={pollSec > 0 && !isTabHidden ? "ok" : "off"}
+              noPadding
+              action={
+                <>
+                  <div className="flex border border-[#222222] bg-[#000000] text-[10px]">
+                    {[
+                      { k: "all", l: "ALL" },
+                      { k: "playback", l: "PLAY" },
+                      { k: "source_health", l: "SRC" },
+                      { k: "missing", l: "MISS" },
+                      { k: "telemetry", l: "TV" },
+                      { k: "search", l: "SRCH" },
+                      { k: "crash", l: "CRASH" },
+                    ].map((f) => (
+                      <button
+                        key={f.k}
+                        type="button"
+                        onClick={() => setFeedSourceFilter(f.k)}
+                        className={`px-2 py-0.5 font-bold border-r last:border-r-0 border-[#1c1c1c] ${
+                          feedSourceFilter === f.k
+                            ? "bg-[#ddf477] text-[#000000]"
+                            : "text-[#777777] hover:text-[#ffffff]"
+                        }`}
+                      >
+                        {f.l}
+                      </button>
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                  <input
+                    type="text"
+                    value={feedQuery}
+                    onChange={(e) => setFeedQuery(e.target.value)}
+                    placeholder="grep host / erro / título..."
+                    className="w-40 sm:w-52 border border-[#222222] bg-[#000000] px-2 py-0.5 text-[11px] text-[#e6e6e6] placeholder:text-[#555555] focus:border-[#ddf477] focus:outline-none"
+                  />
+                </>
+              }
+            >
+              <div className="max-h-[340px] overflow-auto bg-[#000000] divide-y divide-[#121212] text-[11px]">
+                {filteredFeedItems.length === 0 ? (
+                  <div className="px-4 py-6 text-[#555555]">
+                    $ tail -f telemetry.stream :: nenhum evento corresponde ao filtro atual.
+                  </div>
+                ) : (
+                  filteredFeedItems.map((ev: LiveFeedItem) => {
+                    const sevColor =
+                      ev.severity === "crit"
+                        ? "text-[#ff3355]"
+                        : ev.severity === "warn"
+                        ? "text-[#ffb000]"
+                        : ev.severity === "ok"
+                        ? "text-[#00ff88]"
+                        : "text-[#00d4ff]";
+                    return (
+                      <div
+                        key={ev.id}
+                        className="grid grid-cols-[68px_12px_138px_190px_1fr] items-center gap-2 px-3 py-1.5 hover:bg-[#0b0b0b]"
+                      >
+                        <span className="text-[#555555]">{fmtTimeOnly(ev.ts)}</span>
+                        <NocLed status={ev.severity} blink={ev.severity === "crit"} />
+                        <span className={`font-bold truncate ${sevColor}`}>{ev.kind}</span>
+                        <span className="text-[#a0a0a0] truncate" title={ev.host}>
+                          {ev.host}
+                        </span>
+                        <span className="truncate text-[#e0e0e0]" title={`${ev.summary} · ${ev.meta}`}>
+                          {ev.summary}{" "}
+                          <span className="text-[#707070]">{ev.meta}</span>
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
               </div>
-            )}
-          </SectionPanel>
+            </NocPanel>
 
-          <div className="grid gap-5 lg:grid-cols-2">
-            <SectionPanel title="Semáforo de Add-ons & APIs Externas" subtitle="FenixFlix, Mico-Leão, Cinemeta, IMDb, OpenSubtitles, TheIntroDB">
-              {!sources || sources.addonHealth.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Sem medições de add-ons no período.</p>
-              ) : (
+            {/* Bottom Grid: Entitlements + APK Versions */}
+            <div className="grid gap-3 lg:grid-cols-2">
+              <NocPanel code="// 01.2" title="DISTRIBUIÇÃO DE LICENÇAS" subtitle="estado em tempo real no Neon">
+                <div className="grid grid-cols-5 gap-2">
+                  {[
+                    { k: "TRIAL", v: overview.entitlements.trial, c: "text-[#00d4ff]" },
+                    { k: "ATIVO", v: overview.entitlements.activePaid, c: "text-[#00ff88]" },
+                    { k: "CARÊNCIA", v: overview.entitlements.gracePeriod, c: "text-[#ffb000]" },
+                    { k: "PAUSADO", v: overview.entitlements.paused, c: "text-[#777777]" },
+                    { k: "ISENTO", v: overview.entitlements.exempt, c: "text-[#ddf477]" },
+                  ].map((s) => (
+                    <div key={s.k} className="border border-[#1c1c1c] bg-[#000000] p-2.5">
+                      <div className="text-[9.5px] uppercase tracking-[0.12em] text-[#666666]">{s.k}</div>
+                      <div className={`mt-1 text-[20px] font-bold ${s.c}`}>{s.v}</div>
+                    </div>
+                  ))}
+                </div>
+              </NocPanel>
+
+              <NocPanel code="// 01.3" title="VERSÕES APK NO PARQUE" subtitle="dispositivos ativos por app_version" noPadding>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[12.5px]">
-                    <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase tracking-[0.1em] text-[#666666]">
                       <tr>
-                        <th className="py-2 pr-2">Host</th>
-                        <th className="py-2 px-2">Tipo</th>
-                        <th className="py-2 px-2">Reqs</th>
-                        <th className="py-2 px-2">Sucesso</th>
-                        <th className="py-2 px-2">Timeouts</th>
-                        <th className="py-2 pl-2">p50 / p95</th>
+                        <th className="px-3 py-2">Versão</th>
+                        <th className="px-3 py-2 text-right">TVs Totais</th>
+                        <th className="px-3 py-2 text-right">Ativas 7D</th>
+                        <th className="px-3 py-2">Participação</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
-                      {sources.addonHealth.map((a) => (
-                        <tr key={`${a.host}-${a.kind}`}>
-                          <td className="py-2 pr-2 font-medium text-[#f7f5ea]">{a.host}</td>
-                          <td className="py-2 px-2 text-[#f7f5ea]/60">{a.kind}</td>
-                          <td className="py-2 px-2">{a.requests}</td>
-                          <td className={`py-2 px-2 font-semibold ${healthColor(a.successPct)}`}>{a.successPct}%</td>
-                          <td className="py-2 px-2 text-amber-300">{a.timeouts}</td>
-                          <td className="py-2 pl-2 text-[#f7f5ea]/70">
-                            {fmtMs(a.p50Ms)} / {fmtMs(a.p95Ms)}
-                          </td>
-                        </tr>
-                      ))}
+                    <tbody className="divide-y divide-[#141414]">
+                      {overview.versions.map((v) => {
+                        const pct =
+                          overview.devices.activeTotal > 0
+                            ? (v.devices / overview.devices.activeTotal) * 100
+                            : 0;
+                        return (
+                          <tr key={v.appVersion} className="hover:bg-[#0a0a0a]">
+                            <td className="px-3 py-1.5 font-bold text-[#f0f0f0]">v{v.appVersion}</td>
+                            <td className="px-3 py-1.5 text-right text-[#a0a0a0]">{v.devices}</td>
+                            <td className="px-3 py-1.5 text-right font-bold text-[#ddf477]">{v.active7d}</td>
+                            <td className="px-3 py-1.5">
+                              <NocPercentBar pct={pct} warnBelow={0} critBelow={0} />
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
-              )}
-            </SectionPanel>
+              </NocPanel>
+            </div>
+          </div>
+        )}
 
-            <SectionPanel
-              title="Saúde por Mirror / Host de Stream"
-              subtitle="Ação rápida de 1 clique publica mitigação remota via /api/tv/config"
+        {/* ================================================================ */}
+        {/* MODULE 02: PLAYBACK & QOE                                        */}
+        {/* ================================================================ */}
+        {activeTab === "player" && player && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              <NocKpiCell
+                code="VOD.01"
+                label="VOD TTFF (P50 / P95)"
+                value={`${fmtMs(player.vod.ttffP50Ms)} / ${fmtMs(player.vod.ttffP95Ms)}`}
+                sub={`Resolve ${fmtMs(player.vod.resolveP50Ms)} · Probe ${fmtMs(player.vod.probeP50Ms)} · Buffer ${fmtMs(player.vod.bufferP50Ms)}`}
+                tone={(player.vod.ttffP50Ms ?? 0) >= 8000 ? "crit" : (player.vod.ttffP50Ms ?? 0) >= 4000 ? "warn" : "ok"}
+              />
+              <NocKpiCell
+                code="VOD.02"
+                label="REBUFFER RATIO & STALLS"
+                value={`${player.vod.rebufferRatioPct}%`}
+                sub={`${player.vod.totalRebuffers} rebuffers · ${player.vod.stallTimeouts} watchdog timeouts`}
+                tone={player.vod.stallTimeouts > 0 ? "crit" : player.vod.totalRebuffers > 0 ? "warn" : "ok"}
+              />
+              <NocKpiCell
+                code="VOD.03"
+                label="ERRO / ABANDONO / CONCLUSÃO"
+                value={`${player.vod.errorPct}% ERR`}
+                sub={`Abandono ${player.vod.abandonmentPct}% · Decoder ${player.vod.decoderErrors} · Concl. ${player.vod.completionPct}%`}
+                tone={player.vod.errorPct >= 20 ? "crit" : player.vod.errorPct > 0 ? "warn" : "ok"}
+              />
+              <NocKpiCell
+                code="LIVE.01"
+                label="TV AO VIVO (TTFF P50)"
+                value={fmtMs(player.live.ttffP50Ms)}
+                sub={`${player.live.sessions} sessões · ${player.live.watchedHours}h · erro ${player.live.errorPct}% · stalls ${player.live.stallTimeouts}`}
+                tone="info"
+              />
+            </div>
+
+            {/* Aggregate TTFF Waterfall Breakdown */}
+            <NocPanel
+              code="// 02.1"
+              title="TTFF MEDIANO WATERFALL (VOD)"
+              subtitle="quebra exata entre resolução do add-on, probe HTTP e buffer inicial do ExoPlayer"
             >
-              {!sources || sources.mirrorHealth.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Sem medições de mirrors no período.</p>
+              <div className="space-y-2">
+                <NocTtffWaterfall
+                  resolveMs={player.vod.resolveP50Ms}
+                  probeMs={player.vod.probeP50Ms}
+                  bufferMs={player.vod.bufferP50Ms}
+                  totalMs={player.vod.ttffP50Ms}
+                  maxScaleMs={Math.max(10000, player.vod.ttffP95Ms ?? 10000)}
+                />
+                <div className="flex flex-wrap gap-4 text-[10px] text-[#777777] pt-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="inline-block h-2 w-2 bg-[#00d4ff]" /> SOURCE RESOLVE ({fmtMs(player.vod.resolveP50Ms)})
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="inline-block h-2 w-2 bg-[#ffb000]" /> HTTP PROBE ({fmtMs(player.vod.probeP50Ms)})
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="inline-block h-2 w-2 bg-[#ddf477]" /> EXOPLAYER BUFFER ({fmtMs(player.vod.bufferP50Ms)})
+                  </span>
+                </div>
+              </div>
+            </NocPanel>
+
+            {/* Playback Session Inspector */}
+            <NocPanel
+              code="// 02.2"
+              title="PLAYBACK SESSION INSPECTOR"
+              subtitle={`últimas ${filteredSessions.length} sessões com waterfall TTFF inline (zero-PII)`}
+              noPadding
+              action={
+                <div className="flex border border-[#222222] bg-[#000000] text-[10px]">
+                  {(["all", "vod", "live", "errors"] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setSessionFilter(f)}
+                      className={`px-2 py-0.5 font-bold uppercase border-r last:border-r-0 border-[#1c1c1c] ${
+                        sessionFilter === f ? "bg-[#ddf477] text-[#000000]" : "text-[#777777] hover:text-[#ffffff]"
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+              }
+            >
+              {filteredSessions.length === 0 ? (
+                <div className="p-4 text-[11px] text-[#555555]">Nenhuma sessão corresponde ao filtro no período.</div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[12.5px]">
-                    <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase tracking-[0.09em] text-[#666666]">
                       <tr>
-                        <th className="py-2 pr-2">Mirror / Host</th>
-                        <th className="py-2 px-2">Sucesso</th>
-                        <th className="py-2 px-2">Não-mídia</th>
-                        <th className="py-2 pl-2 text-right">Ação remota</th>
+                        <th className="px-2.5 py-2">Hora</th>
+                        <th className="px-2.5 py-2">Título / Modo</th>
+                        <th className="px-2.5 py-2">TV / Origem</th>
+                        <th className="px-2.5 py-2">Mirror</th>
+                        <th className="px-2.5 py-2">TTFF Waterfall</th>
+                        <th className="px-2.5 py-2">Vídeo / Sub</th>
+                        <th className="px-2.5 py-2 text-right">Assistido</th>
+                        <th className="px-2.5 py-2">Status / Erro</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
-                      {sources.mirrorHealth.map((m) => (
-                        <tr key={m.host}>
-                          <td className="py-2 pr-2 font-medium text-[#f7f5ea]">{m.host}</td>
-                          <td className={`py-2 px-2 font-semibold ${healthColor(m.successPct)}`}>
-                            {m.successPct}% ({m.requests})
+                    <tbody className="divide-y divide-[#141414]">
+                      {filteredSessions.map((s) => (
+                        <tr key={s.id} className="hover:bg-[#0a0a0a]">
+                          <td className="px-2.5 py-2 text-[#666666] whitespace-nowrap">
+                            {fmtTimeOnly(s.occurredAt)}
                           </td>
-                          <td className="py-2 px-2 text-rose-300">{m.nonMediaErrors}</td>
-                          <td className="py-2 pl-2 text-right space-x-1.5">
-                            {m.host !== "custom_host" && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => void quickMitigateHost(m.host, "demote")}
-                                  className="rounded-lg border border-amber-300/35 px-2 py-0.5 text-[11px] text-amber-200 hover:bg-amber-400/15"
-                                >
-                                  Rebaixar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void quickMitigateHost(m.host, "block")}
-                                  className="rounded-lg border border-rose-400/35 px-2 py-0.5 text-[11px] text-rose-200 hover:bg-rose-400/15"
-                                >
-                                  Bloquear
-                                </button>
-                              </>
+                          <td className="px-2.5 py-2">
+                            <div className="font-bold text-[#f0f0f0] max-w-[210px] truncate" title={s.title}>
+                              {s.title}
+                            </div>
+                            <div className="text-[10px] text-[#666666]">
+                              {s.mode.toUpperCase()} · {s.contentId}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-2">
+                            <div className="text-[#cccccc]">
+                              {s.deviceName}{" "}
+                              {s.isLowRam && (
+                                <span className="border border-[#ffb000]/50 px-1 text-[9px] text-[#ffb000]">
+                                  LOW-RAM
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-[#666666]">
+                              {s.originSurface || "direct"} · v{s.appVersion}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-2 font-semibold text-[#00d4ff]">{s.sourceHost || "—"}</td>
+                          <td className="px-2.5 py-2">
+                            <NocTtffWaterfall
+                              resolveMs={s.sourceResolveMs}
+                              probeMs={s.probeMs}
+                              bufferMs={s.playerBufferMs}
+                              totalMs={s.ttffMs}
+                            />
+                          </td>
+                          <td className="px-2.5 py-2 text-[10.5px] text-[#a0a0a0] whitespace-nowrap">
+                            <div>
+                              {s.videoResolution || "—"} {s.audioProfile && `· ${s.audioProfile}`}
+                            </div>
+                            <div className="text-[#666666]">sub: {s.subtitleMode}</div>
+                          </td>
+                          <td className="px-2.5 py-2 text-right whitespace-nowrap">
+                            <div className="text-[#e6e6e6]">{fmtDurationSec(s.watchedMs)}</div>
+                            <div className="text-[10px] text-[#666666]">
+                              rb:{s.rebufferCount} fo:{s.failoverCount}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-2 whitespace-nowrap">
+                            {s.errorCode ? (
+                              <span className="inline-flex items-center gap-1.5 border border-[#ff3355]/60 bg-[#180307] px-1.5 py-0.5 text-[10px] font-bold text-[#ff5c77]">
+                                <NocLed status="crit" />
+                                {s.errorCode}
+                              </span>
+                            ) : s.abandonedBeforePlay ? (
+                              <span className="border border-[#ffb000]/50 px-1.5 py-0.5 text-[10px] text-[#ffb000]">
+                                ABANDONED
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 border border-[#00ff88]/40 bg-[#02140b] px-1.5 py-0.5 text-[10px] font-bold text-[#00ff88]">
+                                <NocLed status="ok" />
+                                {s.completed ? "COMPLETED" : "OK"}
+                              </span>
                             )}
                           </td>
                         </tr>
@@ -970,700 +1177,1220 @@ export function AdminDashboardClient({
                   </table>
                 </div>
               )}
-            </SectionPanel>
-          </div>
+            </NocPanel>
 
-          <SectionPanel
-            title={`Regras Remotas Ativas (Loop Fechado · v${sources?.remoteRules.version ?? 1})`}
-            subtitle="Entregues automaticamente às TVs em GET /api/tv/config — sem precisar atualizar o APK (1 host por linha)"
-          >
-            <div className="grid gap-4 md:grid-cols-3">
-              <label className="space-y-1.5 text-[12.5px]">
-                <span className="font-semibold text-amber-200">Mirrors Rebaixados (demotedStreamHosts)</span>
-                <textarea
-                  rows={4}
-                  value={demotedInput}
-                  onChange={(e) => setDemotedInput(e.target.value)}
-                  placeholder="ex: badger&#10;cdn-lento.example.com"
-                  className="w-full rounded-xl border border-[#f7f5ea]/15 bg-black/30 p-3 font-mono text-[12px] text-[#f7f5ea]"
-                />
-              </label>
-              <label className="space-y-1.5 text-[12.5px]">
-                <span className="font-semibold text-rose-300">Mirrors Bloqueados (blockedStreamHosts)</span>
-                <textarea
-                  rows={4}
-                  value={blockedInput}
-                  onChange={(e) => setBlockedInput(e.target.value)}
-                  placeholder="ex: host-quebrado.example.com"
-                  className="w-full rounded-xl border border-[#f7f5ea]/15 bg-black/30 p-3 font-mono text-[12px] text-[#f7f5ea]"
-                />
-              </label>
-              <label className="space-y-1.5 text-[12.5px]">
-                <span className="font-semibold text-[#ddf477]">Hosts IPTV Mortos (deadIptvHosts)</span>
-                <textarea
-                  rows={4}
-                  value={deadIptvInput}
-                  onChange={(e) => setDeadIptvInput(e.target.value)}
-                  placeholder="otteravision.com"
-                  className="w-full rounded-xl border border-[#f7f5ea]/15 bg-black/30 p-3 font-mono text-[12px] text-[#f7f5ea]"
-                />
-              </label>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <input
-                type="text"
-                value={rulesNotes}
-                onChange={(e) => setRulesNotes(e.target.value)}
-                placeholder="Motivo / nota operacional desta alteração..."
-                className="flex-1 min-w-[220px] rounded-xl border border-[#f7f5ea]/15 bg-black/30 px-3.5 py-2 text-[13px] text-[#f7f5ea]"
-              />
-              <button
-                type="button"
-                disabled={savingRules}
-                onClick={() => void handleSaveRemoteRules()}
-                className="rounded-xl bg-[#ddf477] px-5 py-2 text-[13px] font-bold text-[#081413] hover:opacity-90 disabled:opacity-50"
-              >
-                {savingRules ? "Publicando..." : "Salvar e Publicar Regras"}
-              </button>
-            </div>
-            {rulesFeedback && <p className="text-[12.5px] text-[#ddf477]">{rulesFeedback}</p>}
-          </SectionPanel>
-        </div>
-      )}
-
-      {/* TAB 3: PLAYER (QoE) & IPTV */}
-      {activeTab === "player" && player && (
-        <div className="space-y-6">
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            <MetricCard
-              label="VOD TTFF (p50 / p95)"
-              value={`${fmtMs(player.vod.ttffP50Ms)} / ${fmtMs(player.vod.ttffP95Ms)}`}
-              sub={`Resolve ${fmtMs(player.vod.resolveP50Ms)} · Probe ${fmtMs(player.vod.probeP50Ms)} · Buffer ${fmtMs(player.vod.bufferP50Ms)}`}
-              accent
-            />
-            <MetricCard
-              label="Rebuffer Ratio & Stalls"
-              value={`${player.vod.rebufferRatioPct}%`}
-              sub={`${player.vod.totalRebuffers} rebuffers · ${player.vod.stallTimeouts} watchdog timeouts`}
-            />
-            <MetricCard
-              label="Abandono no Loading (VOD)"
-              value={`${player.vod.abandonmentPct}%`}
-              sub={`Erro ${player.vod.errorPct}% · Conclusão ${player.vod.completionPct}% · Failovers méd. ${player.vod.avgFailovers}`}
-            />
-            <MetricCard
-              label="TV ao Vivo (Live QoE)"
-              value={fmtMs(player.live.ttffP50Ms)}
-              sub={`${player.live.sessions} sessões · ${player.live.watchedHours}h · erro ${player.live.errorPct}%`}
-            />
-          </div>
-
-          <div className="grid gap-5 lg:grid-cols-2">
-            <SectionPanel title="Erros do ExoPlayer por Código" subtitle="Distribuição de falhas de rede, container e decoder HW">
-              {player.errorBreakdown.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Nenhum erro de player reportado neste período.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[12.5px]">
-                    <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
+            <div className="grid gap-3 lg:grid-cols-2">
+              <NocPanel code="// 02.3" title="ERROS EXOPLAYER POR CÓDIGO" noPadding>
+                {player.errorBreakdown.length === 0 ? (
+                  <div className="p-4 text-[11px] text-[#555555]">0 erros de player neste período.</div>
+                ) : (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase text-[#666666]">
                       <tr>
-                        <th className="py-2 pr-2">Código</th>
-                        <th className="py-2 px-2">Modo</th>
-                        <th className="py-2 px-2">Ocorrências</th>
-                        <th className="py-2 pl-2">TVs</th>
+                        <th className="px-3 py-2">Código</th>
+                        <th className="px-3 py-2">Modo</th>
+                        <th className="px-3 py-2 text-right">Qtd</th>
+                        <th className="px-3 py-2 text-right">TVs</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
+                    <tbody className="divide-y divide-[#141414]">
                       {player.errorBreakdown.map((e) => (
                         <tr key={`${e.errorCode}-${e.mode}`}>
-                          <td className="py-2 pr-2 font-mono text-rose-300">{e.errorCode}</td>
-                          <td className="py-2 px-2 text-[#f7f5ea]/70">{e.mode}</td>
-                          <td className="py-2 px-2 font-semibold">{e.count}</td>
-                          <td className="py-2 pl-2">{e.devices}</td>
+                          <td className="px-3 py-1.5 font-bold text-[#ff3355]">{e.errorCode}</td>
+                          <td className="px-3 py-1.5 uppercase text-[#888888]">{e.mode}</td>
+                          <td className="px-3 py-1.5 text-right font-bold">{e.count}</td>
+                          <td className="px-3 py-1.5 text-right text-[#888888]">{e.devices}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                </div>
-              )}
-            </SectionPanel>
-
-            <SectionPanel title="Uso de Legendas & Desempenho por Versão" subtitle="Modos none / embedded / external (OpenSubtitles)">
-              <div className="flex flex-wrap gap-3">
-                {player.subtitleDist.map((s) => (
-                  <div key={s.mode} className="rounded-xl bg-black/25 px-4 py-2.5">
-                    <div className="text-[11px] uppercase text-[#f7f5ea]/50">{s.mode}</div>
-                    <div className="wihub-tabular text-[18px] font-bold text-[#f7f5ea]">{s.sessions}</div>
-                  </div>
-                ))}
-                {player.subtitleDist.length === 0 && (
-                  <p className="text-[13px] text-[#f7f5ea]/50">Sem sessões VOD no período.</p>
                 )}
-              </div>
-              {player.byVersion.length > 0 && (
-                <div className="pt-2 overflow-x-auto">
-                  <table className="w-full text-left text-[12.5px]">
-                    <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
+              </NocPanel>
+
+              <NocPanel code="// 02.4" title="LEGENDAS & QOE POR VERSÃO">
+                <div className="grid grid-cols-3 gap-2 mb-3">
+                  {player.subtitleDist.map((s) => (
+                    <div key={s.mode} className="border border-[#1c1c1c] bg-[#000000] p-2">
+                      <div className="text-[9.5px] uppercase text-[#666666]">SUB::{s.mode}</div>
+                      <div className="text-[18px] font-bold text-[#f0f0f0]">{s.sessions}</div>
+                    </div>
+                  ))}
+                </div>
+                {player.byVersion.length > 0 && (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] text-[10px] uppercase text-[#666666]">
                       <tr>
-                        <th className="py-1.5 pr-2">Versão APK</th>
-                        <th className="py-1.5 px-2">Sessões</th>
-                        <th className="py-1.5 px-2">Erros</th>
-                        <th className="py-1.5 pl-2">TTFF p50</th>
+                        <th className="py-1.5">APK</th>
+                        <th className="py-1.5 text-right">Sessões</th>
+                        <th className="py-1.5 text-right">Erros</th>
+                        <th className="py-1.5 text-right">TTFF P50</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
+                    <tbody className="divide-y divide-[#141414]">
                       {player.byVersion.map((v) => (
                         <tr key={v.appVersion}>
-                          <td className="py-1.5 pr-2">{v.appVersion}</td>
-                          <td className="py-1.5 px-2">{v.sessions}</td>
-                          <td className="py-1.5 px-2 text-rose-300">{v.errored}</td>
-                          <td className="py-1.5 pl-2">{fmtMs(v.ttffP50Ms)}</td>
+                          <td className="py-1.5 font-bold">v{v.appVersion}</td>
+                          <td className="py-1.5 text-right">{v.sessions}</td>
+                          <td className="py-1.5 text-right text-[#ff3355]">{v.errored}</td>
+                          <td className="py-1.5 text-right text-[#00d4ff]">{fmtMs(v.ttffP50Ms)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </NocPanel>
+            </div>
+
+            <div className="grid gap-3 lg:grid-cols-2">
+              <NocPanel code="// 02.5" title="PLAYLISTS IPTV (M3U)" subtitle="saúde de sync" noPadding>
+                {player.iptvPlaylists.length === 0 ? (
+                  <div className="p-4 text-[11px] text-[#555555]">Nenhum sync de playlist M3U no período.</div>
+                ) : (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase text-[#666666]">
+                      <tr>
+                        <th className="px-3 py-2">Host</th>
+                        <th className="px-3 py-2">Sucesso</th>
+                        <th className="px-3 py-2 text-right">Canais</th>
+                        <th className="px-3 py-2 text-right">P50</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#141414]">
+                      {player.iptvPlaylists.map((pl) => (
+                        <tr key={pl.host}>
+                          <td className="px-3 py-1.5 font-bold">{pl.host}</td>
+                          <td className="px-3 py-1.5">
+                            <NocPercentBar pct={pl.successPct} />
+                          </td>
+                          <td className="px-3 py-1.5 text-right">{pl.avgChannels ?? "—"}</td>
+                          <td className="px-3 py-1.5 text-right text-[#888888]">{fmtMs(pl.p50Ms)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </NocPanel>
+
+              <NocPanel code="// 02.6" title="CANAIS AO VIVO COM FALHA" noPadding>
+                {player.failingLiveChannels.length === 0 ? (
+                  <div className="p-4 text-[11px] text-[#555555]">0 falhas de canal ao vivo reportadas.</div>
+                ) : (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase text-[#666666]">
+                      <tr>
+                        <th className="px-3 py-2">Canal</th>
+                        <th className="px-3 py-2">Host</th>
+                        <th className="px-3 py-2 text-right">Falhas / Tent.</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#141414]">
+                      {player.failingLiveChannels.map((ch) => (
+                        <tr key={`${ch.channelName}-${ch.sourceHost}`}>
+                          <td className="px-3 py-1.5 font-bold">{ch.channelName}</td>
+                          <td className="px-3 py-1.5 text-[#888888]">{ch.sourceHost}</td>
+                          <td className="px-3 py-1.5 text-right font-bold text-[#ff3355]">
+                            {ch.failures} / {ch.attempts}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </NocPanel>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* MODULE 03: SOURCES & REMOTE RULES                                */}
+        {/* ================================================================ */}
+        {activeTab === "sources" && sources && (
+          <div className="space-y-3">
+            {/* Add-ons & APIs Semaphore (with avgItems, ZERO-YIELD & errorKinds!) */}
+            <NocPanel
+              code="// 03.1"
+              title="SEMÁFORO DE ADD-ONS & APIS EXTERNAS"
+              subtitle="detecta degradação HTTP, exceções e falsos positivos ZERO-YIELD (200 OK com 0 itens)"
+              status={
+                sources.addonHealth.some((a) => a.successPct < 65)
+                  ? "crit"
+                  : sources.addonHealth.some((a) => a.zeroYield || a.successPct < 90)
+                  ? "warn"
+                  : "ok"
+              }
+              noPadding
+            >
+              {sources.addonHealth.length === 0 ? (
+                <div className="p-4 text-[11px] text-[#555555]">Sem medições de add-ons no período.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase tracking-[0.09em] text-[#666666]">
+                      <tr>
+                        <th className="px-3 py-2">Host</th>
+                        <th className="px-3 py-2">Tipo</th>
+                        <th className="px-3 py-2 text-right">Reqs</th>
+                        <th className="px-3 py-2">Saúde</th>
+                        <th className="px-3 py-2 text-right">Itens Méd.</th>
+                        <th className="px-3 py-2 text-right">P50 / P95 / MAX</th>
+                        <th className="px-3 py-2">Erros / Flags</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#141414]">
+                      {sources.addonHealth.map((a) => (
+                        <tr key={`${a.host}-${a.kind}`} className="hover:bg-[#0a0a0a]">
+                          <td className="px-3 py-2 font-bold text-[#f0f0f0]">{a.host}</td>
+                          <td className="px-3 py-2 uppercase text-[#888888]">{a.kind}</td>
+                          <td className="px-3 py-2 text-right">{a.requests}</td>
+                          <td className="px-3 py-2">
+                            <NocPercentBar pct={a.successPct} />
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            {a.zeroYield ? (
+                              <span className="border border-[#ffb000] bg-[#1a1100] px-1.5 py-0.5 text-[10px] font-bold text-[#ffb000]">
+                                0 · ZERO-YIELD
+                              </span>
+                            ) : (
+                              <span className="text-[#cccccc]">{a.avgItems ?? "—"}</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right text-[#a0a0a0] whitespace-nowrap">
+                            {fmtMs(a.p50Ms)} / {fmtMs(a.p95Ms)} / <span className="text-[#666666]">{fmtMs(a.maxMs)}</span>
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex flex-wrap gap-1">
+                              {a.timeouts > 0 && (
+                                <span className="border border-[#ffb000]/60 px-1.5 py-0.5 text-[9.5px] text-[#ffb000]">
+                                  TIMEOUT:{a.timeouts}
+                                </span>
+                              )}
+                              {a.errorKinds.map((ek) => (
+                                <span
+                                  key={ek}
+                                  className="border border-[#ff3355]/70 bg-[#1a0408] px-1.5 py-0.5 text-[9.5px] font-bold text-[#ff5c77]"
+                                >
+                                  {ek}
+                                </span>
+                              ))}
+                              {a.timeouts === 0 && a.errorKinds.length === 0 && !a.zeroYield && (
+                                <span className="text-[#00ff88] text-[10px]">NOMINAL</span>
+                              )}
+                            </div>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               )}
-            </SectionPanel>
-          </div>
+            </NocPanel>
 
-          <div className="grid gap-5 lg:grid-cols-2">
-            <SectionPanel title="Saúde das Playlists IPTV (M3U)" subtitle="Pluto, Samsung, Free-TV, IPTV-com, IPTV-org e listas custom_host">
-              {player.iptvPlaylists.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Sem syncs de IPTV reportados ainda.</p>
-              ) : (
-                <table className="w-full text-left text-[12.5px]">
-                  <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
-                    <tr>
-                      <th className="py-2 pr-2">Host</th>
-                      <th className="py-2 px-2">Sucesso</th>
-                      <th className="py-2 px-2">Canais méd.</th>
-                      <th className="py-2 pl-2">p50</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
-                    {player.iptvPlaylists.map((pl) => (
-                      <tr key={pl.host}>
-                        <td className="py-2 pr-2 font-medium">{pl.host}</td>
-                        <td className={`py-2 px-2 font-semibold ${healthColor(pl.successPct)}`}>
-                          {pl.successPct}% ({pl.syncs})
-                        </td>
-                        <td className="py-2 px-2">{pl.avgChannels ?? "—"}</td>
-                        <td className="py-2 pl-2">{fmtMs(pl.p50Ms)}</td>
+            <div className="grid gap-3 lg:grid-cols-2">
+              {/* Mirrors + 1-Click Mitigation */}
+              <NocPanel
+                code="// 03.2"
+                title="SAÚDE POR MIRROR / HOST DE STREAM"
+                subtitle="mitigação remota 1-clique via /api/tv/config"
+                noPadding
+              >
+                {sources.mirrorHealth.length === 0 ? (
+                  <div className="p-4 text-[11px] text-[#555555]">Sem medições de mirrors no período.</div>
+                ) : (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase text-[#666666]">
+                      <tr>
+                        <th className="px-3 py-2">Mirror</th>
+                        <th className="px-3 py-2">Sucesso</th>
+                        <th className="px-3 py-2 text-right">P50 / P95</th>
+                        <th className="px-3 py-2 text-right">Ação Remota</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </SectionPanel>
+                    </thead>
+                    <tbody className="divide-y divide-[#141414]">
+                      {sources.mirrorHealth.map((m) => (
+                        <tr key={m.host} className="hover:bg-[#0a0a0a]">
+                          <td className="px-3 py-2">
+                            <div className="font-bold text-[#00d4ff]">{m.host}</div>
+                            {m.errorKinds.length > 0 && (
+                              <div className="text-[9.5px] text-[#ff5c77]">{m.errorKinds.join(", ")}</div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2">
+                            <NocPercentBar pct={m.successPct} />
+                            <div className="text-[9.5px] text-[#666666]">
+                              reqs:{m.requests} non_media:{m.nonMediaErrors}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 text-right text-[#888888]">
+                            {fmtMs(m.p50Ms)} / {fmtMs(m.p95Ms)}
+                          </td>
+                          <td className="px-3 py-2 text-right space-x-1 whitespace-nowrap">
+                            {m.host !== "custom_host" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void quickMitigateHost(m.host, "demote")}
+                                  className="border border-[#ffb000]/60 px-2 py-0.5 text-[10px] font-bold uppercase text-[#ffb000] hover:bg-[#ffb000] hover:text-[#000000]"
+                                >
+                                  DEMOTE
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void quickMitigateHost(m.host, "block")}
+                                  className="border border-[#ff3355]/60 px-2 py-0.5 text-[10px] font-bold uppercase text-[#ff3355] hover:bg-[#ff3355] hover:text-[#000000]"
+                                >
+                                  BLOCK
+                                </button>
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </NocPanel>
 
-            <SectionPanel title="Canais Ao Vivo Que Mais Falham" subtitle="Falhas ou stalls reportados no player Live">
-              {player.failingLiveChannels.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Nenhuma falha de canal ao vivo reportada.</p>
-              ) : (
-                <table className="w-full text-left text-[12.5px]">
-                  <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
-                    <tr>
-                      <th className="py-2 pr-2">Canal</th>
-                      <th className="py-2 px-2">Host</th>
-                      <th className="py-2 pl-2">Falhas / Tentativas</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
-                    {player.failingLiveChannels.map((ch) => (
-                      <tr key={`${ch.channelName}-${ch.sourceHost}`}>
-                        <td className="py-2 pr-2 font-medium">{ch.channelName}</td>
-                        <td className="py-2 px-2 text-[#f7f5ea]/65">{ch.sourceHost}</td>
-                        <td className="py-2 pl-2 text-rose-300">
-                          {ch.failures} / {ch.attempts}
-                        </td>
+              {/* Missing Source Ranking + Catalog Refresh Health */}
+              <NocPanel
+                code="// 03.3"
+                title="FILMES & SÉRIES SEM FONTE (DEMANDA FRUSTRADA)"
+                subtitle={`catalog_refresh: ${sources.catalogTranslation.refreshes} · degraded_saved: ${sources.catalogTranslation.degradedSavedTotal}`}
+                noPadding
+                action={
+                  <select
+                    value={reasonFilter}
+                    onChange={(e) => setReasonFilter(e.target.value)}
+                    className="border border-[#222222] bg-[#000000] px-2 py-0.5 text-[10px] font-bold uppercase text-[#e6e6e6]"
+                  >
+                    {Object.entries(REASON_LABELS).map(([k, l]) => (
+                      <option key={k} value={k}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                }
+              >
+                {sources.missingRanking.length === 0 ? (
+                  <div className="p-4 text-[11px] text-[#555555]">0 títulos sem fonte neste período.</div>
+                ) : (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase text-[#666666]">
+                      <tr>
+                        <th className="px-3 py-2">Título / ID</th>
+                        <th className="px-3 py-2">Motivo</th>
+                        <th className="px-3 py-2 text-right">Tent.</th>
+                        <th className="px-3 py-2 text-right">TVs</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </SectionPanel>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: STABILITY, CRASHES & 1 GB RAM */}
-      {activeTab === "stability" && stability && (
-        <div className="space-y-6">
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            <MetricCard
-              label="Cold Start (p50 / p95)"
-              value={`${fmtMs(stability.coldStart.totalP50Ms)} / ${fmtMs(stability.coldStart.totalP95Ms)}`}
-              sub={`${stability.coldStart.boots} boots · ${stability.coldStart.hitCap6s} bateram no cap de 6s`}
-              accent
-            />
-            <MetricCard
-              label="Parque Low-RAM (≤1,4 GB)"
-              value={`${stability.hardware.lowRamCount} / ${stability.hardware.reportedHwCount}`}
-              sub={`${stability.hardware.totalActive} TVs ativas · ${stability.hardware.supports4kCount} com HW 4K`}
-            />
-            <MetricCard
-              label="Pressão de Memória"
-              value={stability.hardware.lowMemoryEvents}
-              sub={`onLowMemory · ${stability.hardware.trimBgEvents} trimBackground`}
-            />
-            <MetricCard
-              label="Opt-out de Diagnósticos"
-              value={stability.hardware.optOutCount}
-              sub="TVs que desativaram telemetria nos Ajustes"
-            />
-          </div>
-
-          <SectionPanel title="Cold Start Breakdown — As 5 Flags do Splash (p50)" subtitle="Identifica exatamente qual etapa trava a abertura da MainActivity">
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {[
-                { label: "Wallpaper", val: stability.coldStart.flagsP50.wallpaperMs },
-                { label: "Apps Instalados", val: stability.coldStart.flagsP50.appsMs },
-                { label: "Continuar Assistindo", val: stability.coldStart.flagsP50.continueMs },
-                { label: "Clima", val: stability.coldStart.flagsP50.weatherMs },
-                { label: "Catálogo", val: stability.coldStart.flagsP50.catalogMs },
-              ].map((item) => (
-                <div key={item.label} className="rounded-xl bg-black/25 p-3.5">
-                  <div className="text-[11.5px] text-[#f7f5ea]/55">{item.label}</div>
-                  <div className="wihub-tabular mt-1 text-[19px] font-bold text-[#ddf477]">{fmtMs(item.val)}</div>
-                </div>
-              ))}
+                    </thead>
+                    <tbody className="divide-y divide-[#141414]">
+                      {sources.missingRanking.map((m) => (
+                        <tr key={`${m.contentId}-${m.reason}`}>
+                          <td className="px-3 py-1.5">
+                            <div className="font-bold text-[#f0f0f0]">{m.title}</div>
+                            <div className="text-[10px] text-[#666666]">
+                              {m.contentId} · {m.mediaType}
+                            </div>
+                          </td>
+                          <td className="px-3 py-1.5 font-bold uppercase text-[#ffb000]">{m.reason}</td>
+                          <td className="px-3 py-1.5 text-right font-bold text-[#ddf477]">{m.attempts}</td>
+                          <td className="px-3 py-1.5 text-right text-[#888888]">{m.uniqueDevices}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </NocPanel>
             </div>
-          </SectionPanel>
 
-          <SectionPanel
-            title="Crashes, ANRs e Mortes por RAM (LMK)"
-            subtitle="Agrupados por fingerprint — clique em Desofuscar R8 para aplicar o mapping.txt da versão"
-          >
-            {stability.crashGroups.length === 0 ? (
-              <p className="text-[13px] text-[#f7f5ea]/50">Nenhum crash, ANR ou LMK registrado neste período.</p>
-            ) : (
-              <div className="space-y-3">
-                {stability.crashGroups.map((cg) => (
-                  <div key={cg.fingerprint} className="rounded-xl border border-[#f7f5ea]/10 bg-black/25 p-4 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="mr-2 rounded-md bg-rose-500/20 px-2 py-0.5 text-[11px] font-bold uppercase text-rose-200">
-                          {cg.kind}
-                        </span>
-                        <span className="font-semibold text-[#f7f5ea]">{cg.exceptionClass}</span>
-                        {cg.activityName && (
-                          <span className="ml-2 text-[12px] text-[#f7f5ea]/55">em {cg.activityName}</span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-3 text-[12px] wihub-tabular">
-                        <span className="text-[#ddf477] font-semibold">{cg.occurrences}x</span>
-                        <span className="text-[#f7f5ea]/65">{cg.impactedDevices} TV(s)</span>
-                        <span className="text-[#f7f5ea]/55">
-                          v{cg.appVersion || "?"} ({cg.versionCode ?? "?"})
-                        </span>
-                        {cg.hasMapping && cg.versionCode && (
-                          <button
-                            type="button"
-                            onClick={() => void handleRetrace(cg.fingerprint, cg.versionCode, cg.sampleStacktrace)}
-                            className="rounded-lg bg-[#ddf477] px-2.5 py-1 text-[11.5px] font-bold text-[#081413]"
-                          >
-                            Desofuscar R8
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    {cg.message && <p className="text-[12.5px] text-[#f7f5ea]/75">{cg.message}</p>}
-                    <pre className="max-h-52 overflow-auto rounded-lg bg-black/50 p-3 font-mono text-[11px] text-[#f7f5ea]/80 whitespace-pre-wrap">
-                      {retracedMap[cg.fingerprint] ?? cg.sampleStacktrace}
-                    </pre>
-                  </div>
-                ))}
+            {/* Remote Rules Editor */}
+            <NocPanel
+              code="// 03.4"
+              title={`REGRAS REMOTAS ATIVAS (REMOTE_RULES v${sources.remoteRules.version})`}
+              subtitle="entregues em GET /api/tv/config e persistidas em disco na TV — 1 host por linha"
+              status="lime"
+            >
+              <div className="grid gap-3 md:grid-cols-3">
+                <label className="space-y-1 text-[10.5px]">
+                  <span className="font-bold uppercase tracking-[0.1em] text-[#ffb000]">
+                    DEMOTED_STREAM_HOSTS
+                  </span>
+                  <textarea
+                    rows={4}
+                    value={demotedInput}
+                    onChange={(e) => setDemotedInput(e.target.value)}
+                    placeholder="badger"
+                    className="w-full border border-[#222222] bg-[#000000] p-2.5 text-[11.5px] text-[#e6e6e6] focus:border-[#ffb000] focus:outline-none"
+                  />
+                </label>
+                <label className="space-y-1 text-[10.5px]">
+                  <span className="font-bold uppercase tracking-[0.1em] text-[#ff3355]">
+                    BLOCKED_STREAM_HOSTS
+                  </span>
+                  <textarea
+                    rows={4}
+                    value={blockedInput}
+                    onChange={(e) => setBlockedInput(e.target.value)}
+                    placeholder="broken.mirror.example"
+                    className="w-full border border-[#222222] bg-[#000000] p-2.5 text-[11.5px] text-[#e6e6e6] focus:border-[#ff3355] focus:outline-none"
+                  />
+                </label>
+                <label className="space-y-1 text-[10.5px]">
+                  <span className="font-bold uppercase tracking-[0.1em] text-[#ddf477]">
+                    DEAD_IPTV_HOSTS
+                  </span>
+                  <textarea
+                    rows={4}
+                    value={deadIptvInput}
+                    onChange={(e) => setDeadIptvInput(e.target.value)}
+                    placeholder="otteravision.com"
+                    className="w-full border border-[#222222] bg-[#000000] p-2.5 text-[11.5px] text-[#e6e6e6] focus:border-[#ddf477] focus:outline-none"
+                  />
+                </label>
               </div>
-            )}
-          </SectionPanel>
-
-          <SectionPanel
-            title="Upload de mapping.txt (ProGuard / R8)"
-            subtitle="Compactado em gzip no navegador e filtrado para com.wihub.* + Media3/OkHttp/Coil para caber com folga na Vercel"
-          >
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="space-y-1 text-[12px]">
-                <span className="text-[#f7f5ea]/60">versionCode</span>
-                <input
-                  type="number"
-                  value={mappingVersionCode}
-                  onChange={(e) => setMappingVersionCode(e.target.value)}
-                  className="block w-28 rounded-xl border border-[#f7f5ea]/15 bg-black/30 px-3 py-2 text-[13px]"
-                />
-              </label>
-              <label className="space-y-1 text-[12px]">
-                <span className="text-[#f7f5ea]/60">appVersion</span>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <input
                   type="text"
-                  value={mappingAppVersion}
-                  onChange={(e) => setMappingAppVersion(e.target.value)}
-                  className="block w-32 rounded-xl border border-[#f7f5ea]/15 bg-black/30 px-3 py-2 text-[13px]"
+                  value={rulesNotes}
+                  onChange={(e) => setRulesNotes(e.target.value)}
+                  placeholder="Nota operacional / motivo da alteração..."
+                  className="flex-1 min-w-[240px] border border-[#222222] bg-[#000000] px-3 py-1.5 text-[11.5px] text-[#e6e6e6] focus:border-[#ddf477] focus:outline-none"
                 />
-              </label>
-              <label className="space-y-1 text-[12px] flex-1 min-w-[200px]">
-                <span className="text-[#f7f5ea]/60">Arquivo mapping.txt</span>
-                <input
-                  type="file"
-                  accept=".txt,.map"
-                  onChange={(e) => setMappingFile(e.target.files?.[0] ?? null)}
-                  className="block w-full rounded-xl border border-[#f7f5ea]/15 bg-black/30 px-3 py-1.5 text-[12.5px]"
-                />
-              </label>
-              <button
-                type="button"
-                disabled={uploadingMapping}
-                onClick={() => void handleUploadMapping()}
-                className="rounded-xl bg-[#ddf477] px-5 py-2 text-[13px] font-bold text-[#081413] disabled:opacity-50"
-              >
-                {uploadingMapping ? "Enviando gzip..." : "Enviar Mapping"}
-              </button>
-            </div>
-            {mappingFeedback && <p className="text-[12.5px] text-[#ddf477]">{mappingFeedback}</p>}
-            {stability.mappings.length > 0 && (
-              <div className="pt-2 flex flex-wrap gap-2">
-                {stability.mappings.map((m) => (
-                  <span
-                    key={m.versionCode}
-                    className="rounded-lg border border-[#f7f5ea]/12 bg-black/25 px-3 py-1 text-[12px] wihub-tabular"
-                  >
-                    code {m.versionCode} ({m.appVersion || "?"}) · {Math.round(m.sizeBytes / 1024)} KB
-                  </span>
-                ))}
+                <button
+                  type="button"
+                  disabled={savingRules}
+                  onClick={() => void handleSaveRemoteRules()}
+                  className="bg-[#ddf477] px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#000000] hover:brightness-95 disabled:opacity-50"
+                >
+                  {savingRules ? "PUBLICANDO..." : "PUBLICAR REGRAS"}
+                </button>
               </div>
-            )}
-          </SectionPanel>
-        </div>
-      )}
-
-      {/* TAB 5: BUSINESS, SEARCH & OPERATIONS */}
-      {activeTab === "business" && business && (
-        <div className="space-y-6">
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            <MetricCard
-              label="Funil Pareamento QR"
-              value={`${business.pairingFunnel.consumed} / ${business.pairingFunnel.started}`}
-              sub={`${business.pairingFunnel.approved} aprovados · ${business.pairingFunnel.expired} expirados`}
-              accent
-            />
-            <MetricCard
-              label="Trials Concedidos"
-              value={business.pairingFunnel.trialGranted}
-              sub={`Bloqueios anti-abuso: ${business.pairingFunnel.deniedDeviceUsed} TV já usada · ${business.pairingFunnel.deniedAccountUsed} conta usada`}
-            />
-            <MetricCard
-              label="Eventos de Assinatura"
-              value={business.subscriptionEvents.reduce((acc, s) => acc + s.count, 0)}
-              sub={
-                business.subscriptionEvents
-                  .map((s) => `${s.eventType}: ${s.count}`)
-                  .slice(0, 3)
-                  .join(" · ") || "Sem eventos no período"
-              }
-            />
-            <MetricCard
-              label="Saúde Backend (Webhooks / Ops)"
-              value={`${business.recentWebhooks.length} wh · ${business.recentOperational.length} ops`}
-              sub="Últimos registros de Mercado Pago, Resend e OAuth"
-            />
+              {rulesFeedback && <div className="mt-2 text-[11px] text-[#00ff88]">{rulesFeedback}</div>}
+            </NocPanel>
           </div>
+        )}
 
-          <div className="grid gap-5 lg:grid-cols-2">
-            <SectionPanel title="Mix de Pagamentos & Elasticidade Pay-What-You-Want" subtitle="Comparação PIX vs Cartão Avulso vs Recorrente e correlação com economyBand">
-              {business.paymentMix.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Sem pagamentos no período selecionado.</p>
-              ) : (
-                <table className="w-full text-left text-[12.5px]">
-                  <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
+        {/* ================================================================ */}
+        {/* MODULE 04: FLEET & STABILITY                                     */}
+        {/* ================================================================ */}
+        {activeTab === "stability" && stability && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              <NocKpiCell
+                code="BOOT.01"
+                label="COLD START (P50 / P95)"
+                value={`${fmtMs(stability.coldStart.totalP50Ms)} / ${fmtMs(stability.coldStart.totalP95Ms)}`}
+                sub={`${stability.coldStart.boots} boots · ${stability.coldStart.hitCap6s} estouraram 6s cap`}
+                tone={stability.coldStart.hitCap6s > 0 ? "crit" : "ok"}
+                led={stability.coldStart.hitCap6s > 0 ? "crit" : "ok"}
+              />
+              <NocKpiCell
+                code="HW.01"
+                label="PARQUE LOW-RAM (≤1,4 GB)"
+                value={`${stability.hardware.lowRamCount} / ${stability.hardware.reportedHwCount}`}
+                sub={`${stability.hardware.totalActive} ativas · ${stability.hardware.supports4kCount} com HW 4K`}
+                tone="warn"
+              />
+              <NocKpiCell
+                code="MEM.01"
+                label="PRESSÃO DE MEMÓRIA"
+                value={stability.hardware.lowMemoryEvents}
+                sub={`onLowMemory · ${stability.hardware.trimBgEvents} trimBackground`}
+                tone={stability.hardware.lowMemoryEvents > 0 ? "warn" : "ok"}
+              />
+              <NocKpiCell
+                code="LGPD.01"
+                label="OPT-OUT DIAGNÓSTICOS"
+                value={stability.hardware.optOutCount}
+                sub="TVs com diagnostics_enabled = FALSE"
+                tone="info"
+              />
+            </div>
+
+            {/* Cold Start 5-Flag Waterfall vs 6000ms Cap */}
+            <NocPanel
+              code="// 04.1"
+              title="COLD START WATERFALL — 5 FLAGS DO SPLASH VS CAP 6.000MS"
+              subtitle="linha vermelha vertical = limite de 6.000ms do safety cap"
+              status={stability.coldStart.hitCap6s > 0 ? "warn" : "ok"}
+            >
+              <div className="space-y-2.5">
+                <NocColdStartBar label="01 · WALLPAPER" ms={stability.coldStart.flagsP50.wallpaperMs} />
+                <NocColdStartBar label="02 · APPS INSTALADOS" ms={stability.coldStart.flagsP50.appsMs} />
+                <NocColdStartBar label="03 · CONTINUAR ASSIST." ms={stability.coldStart.flagsP50.continueMs} />
+                <NocColdStartBar label="04 · CLIMA (WEATHER)" ms={stability.coldStart.flagsP50.weatherMs} />
+                <NocColdStartBar label="05 · CATÁLOGO" ms={stability.coldStart.flagsP50.catalogMs} />
+              </div>
+            </NocPanel>
+
+            {/* Device Fleet & Hardware Matrix (Zero PII) */}
+            <NocPanel
+              code="// 04.2"
+              title="DEVICE FLEET & HARDWARE MATRIX"
+              subtitle={`${stability.fleet.length} dispositivos ativos · inventário de RAM, API e codecs HW (zero-PII)`}
+              noPadding
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase tracking-[0.09em] text-[#666666]">
                     <tr>
-                      <th className="py-2 pr-2">Método</th>
-                      <th className="py-2 px-2">Aprov. / Pend. / Rej.</th>
-                      <th className="py-2 px-2">Receita</th>
-                      <th className="py-2 pl-2">Ticket Médio</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Device / ID</th>
+                      <th className="px-3 py-2">APK</th>
+                      <th className="px-3 py-2 text-right">RAM / API</th>
+                      <th className="px-3 py-2">Res / Codecs HW</th>
+                      <th className="px-3 py-2">Diag.</th>
+                      <th className="px-3 py-2 text-right">Último Sinal</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
-                    {business.paymentMix.map((p) => (
-                      <tr key={p.method}>
-                        <td className="py-2 pr-2 font-medium">{p.method}</td>
-                        <td className="py-2 px-2">
-                          <span className="text-[#ddf477]">{p.approvedCount}</span> / {p.pendingCount} /{" "}
-                          <span className="text-rose-300">{p.rejectedCount}</span>
-                        </td>
-                        <td className="py-2 px-2 font-semibold">{fmtBrl(p.revenueCents)}</td>
-                        <td className="py-2 pl-2">{fmtBrl(p.avgCents)}</td>
-                      </tr>
-                    ))}
+                  <tbody className="divide-y divide-[#141414]">
+                    {stability.fleet.map((dev) => {
+                      const cc = dev.codecCaps ?? {};
+                      const maxW = cc.maxVideoWidth ? Number(cc.maxVideoWidth) : null;
+                      const maxH = cc.maxVideoHeight ? Number(cc.maxVideoHeight) : null;
+                      const chips: Array<{ label: string; on: boolean }> = [
+                        { label: "4K", on: Boolean(dev.supports4k) },
+                        { label: "HEVC10", on: Boolean(cc.supportsHevcMain10_4k) },
+                        { label: "AC3", on: Boolean(cc.supportsAc3) },
+                        { label: "EAC3", on: Boolean(cc.supportsEac3) },
+                        { label: "DTS", on: Boolean(cc.supportsDts) },
+                        { label: "THD", on: Boolean(cc.supportsTrueHd) },
+                      ];
+                      return (
+                        <tr key={dev.id} className="hover:bg-[#0a0a0a]">
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase">
+                              <NocLed
+                                status={
+                                  dev.status === "online" ? "ok" : dev.status === "idle" ? "warn" : "off"
+                                }
+                                blink={dev.status === "online"}
+                              />
+                              <span
+                                className={
+                                  dev.status === "online"
+                                    ? "text-[#00ff88]"
+                                    : dev.status === "idle"
+                                    ? "text-[#ffb000]"
+                                    : "text-[#666666]"
+                                }
+                              >
+                                {dev.status}
+                              </span>
+                            </span>
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="font-bold text-[#f0f0f0]">{dev.deviceName}</div>
+                            <div className="text-[10px] text-[#555555]">id:{dev.id}</div>
+                          </td>
+                          <td className="px-3 py-2 font-bold text-[#ddf477]">v{dev.appVersion}</td>
+                          <td className="px-3 py-2 text-right whitespace-nowrap">
+                            <div>
+                              {dev.ramMb != null ? `${dev.ramMb} MB` : "—"}{" "}
+                              {dev.isLowRam && (
+                                <span className="border border-[#ffb000] px-1 text-[9px] text-[#ffb000]">
+                                  LOW
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-[#666666]">
+                              {dev.androidApi != null ? `API ${dev.androidApi}` : "API —"}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex flex-wrap items-center gap-1">
+                              {maxW && maxH && (
+                                <span className="border border-[#2a2a2a] bg-[#0a0a0a] px-1.5 py-0.5 text-[9.5px] text-[#00d4ff]">
+                                  {maxW}×{maxH}
+                                </span>
+                              )}
+                              {dev.codecCaps ? (
+                                chips.map((c) => (
+                                  <span
+                                    key={c.label}
+                                    className={`border px-1 py-0.5 text-[9px] font-bold ${
+                                      c.on
+                                        ? "border-[#00ff88]/50 text-[#00ff88]"
+                                        : "border-[#1c1c1c] text-[#444444]"
+                                    }`}
+                                  >
+                                    {c.label}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="text-[10px] text-[#555555]">aguardando v1.20+</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2">
+                            <span
+                              className={`text-[10px] font-bold ${
+                                dev.diagnosticsEnabled ? "text-[#00ff88]" : "text-[#ffb000]"
+                              }`}
+                            >
+                              {dev.diagnosticsEnabled ? "ON" : "OPT-OUT"}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-right text-[#888888] whitespace-nowrap">
+                            {fmtRelativeAge(dev.lastSeenAt)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
-              )}
-              {business.economyElasticity.length > 0 && (
-                <div className="pt-3 border-t border-[#f7f5ea]/10">
-                  <div className="text-[12px] font-semibold text-[#f7f5ea]/75 mb-2">
-                    Ticket médio por faixa de economia exibida
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {business.economyElasticity.map((e) => (
-                      <div key={e.economyBand} className="rounded-xl bg-black/25 px-3.5 py-2 text-[12px]">
-                        <div className="text-[#f7f5ea]/60">{e.economyBand}</div>
-                        <div className="wihub-tabular font-bold text-[#ddf477]">
-                          {fmtBrl(e.avgCents)} ({e.paymentsCount}x · {e.recurringCount} rec.)
+              </div>
+            </NocPanel>
+
+            {/* Crashes, ANRs & LMK + R8 Retrace */}
+            <NocPanel
+              code="// 04.3"
+              title="CRASHES, ANRS & LMK (FINGERPRINTED)"
+              subtitle="retrace R8 server-side em 1 clique"
+              status={stability.crashGroups.length > 0 ? "crit" : "ok"}
+            >
+              {stability.crashGroups.length === 0 ? (
+                <div className="text-[11px] text-[#00ff88]">
+                  $ status: 0 crashes, 0 ANRs, 0 LMK kills no período selecionado.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {stability.crashGroups.map((cg) => (
+                    <div key={cg.fingerprint} className="border border-[#2a1015] bg-[#070204] p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="bg-[#ff3355] px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#000000]">
+                            {cg.kind}
+                          </span>
+                          <span className="font-bold text-[#ffffff]">{cg.exceptionClass}</span>
+                          {cg.activityName && (
+                            <span className="text-[11px] text-[#888888]">@ {cg.activityName}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2.5 text-[11px]">
+                          <span className="font-bold text-[#ddf477]">{cg.occurrences}x</span>
+                          <span className="text-[#a0a0a0]">{cg.impactedDevices} TV(s)</span>
+                          <span className="text-[#666666]">
+                            v{cg.appVersion || "?"} ({cg.versionCode ?? "?"})
+                          </span>
+                          {cg.hasMapping && cg.versionCode && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRetrace(cg.fingerprint, cg.versionCode, cg.sampleStacktrace)}
+                              className="bg-[#ddf477] px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#000000]"
+                            >
+                              DESOFUSCAR R8
+                            </button>
+                          )}
                         </div>
                       </div>
-                    ))}
-                  </div>
+                      {cg.message && <div className="text-[11.5px] text-[#ffb3c0]">{cg.message}</div>}
+                      <pre className="max-h-52 overflow-auto border border-[#1c1c1c] bg-[#000000] p-2.5 text-[10.5px] text-[#cccccc] whitespace-pre-wrap">
+                        {retracedMap[cg.fingerprint] ?? cg.sampleStacktrace}
+                      </pre>
+                    </div>
+                  ))}
                 </div>
               )}
-            </SectionPanel>
+            </NocPanel>
 
-            <SectionPanel title="Top Assistidos (Cloud Sync)" subtitle="Contas distintas e conclusões no período — sem exposição de e-mail">
-              {business.topWatchedCloud.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Sem progresso sincronizado no período.</p>
-              ) : (
-                <table className="w-full text-left text-[12.5px]">
-                  <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
-                    <tr>
-                      <th className="py-2 pr-2">Título</th>
-                      <th className="py-2 px-2">Tipo</th>
-                      <th className="py-2 px-2">Contas</th>
-                      <th className="py-2 pl-2">Concluídos</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
-                    {business.topWatchedCloud.map((t) => (
-                      <tr key={t.contentId}>
-                        <td className="py-2 pr-2 font-medium">{t.title}</td>
-                        <td className="py-2 px-2 text-[#f7f5ea]/65">{t.mediaType}</td>
-                        <td className="py-2 px-2 font-semibold text-[#ddf477]">{t.uniqueAccounts}</td>
-                        <td className="py-2 pl-2">{t.completions}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </SectionPanel>
-          </div>
-
-          <div className="grid gap-5 lg:grid-cols-2">
-            <SectionPanel title="Top Buscas Sem Resultado (Zero-Results)" subtitle="Buracos de catálogo ou falhas de ASR em PT-BR">
-              {business.search.zeroResults.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Sem buscas sem resultado no período.</p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {business.search.zeroResults.map((z) => (
+            {/* R8 Mapping Uploader */}
+            <NocPanel
+              code="// 04.4"
+              title="R8 / PROGUARD MAPPING REGISTRY"
+              subtitle="compactação gzip automática no navegador + filtro com.wihub.* (<4,5 MB Vercel)"
+            >
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="space-y-1 text-[10px] uppercase text-[#777777]">
+                  <span>versionCode</span>
+                  <input
+                    type="number"
+                    value={mappingVersionCode}
+                    onChange={(e) => setMappingVersionCode(e.target.value)}
+                    className="block w-24 border border-[#222222] bg-[#000000] px-2.5 py-1.5 text-[11.5px] text-[#f0f0f0]"
+                  />
+                </label>
+                <label className="space-y-1 text-[10px] uppercase text-[#777777]">
+                  <span>appVersion</span>
+                  <input
+                    type="text"
+                    value={mappingAppVersion}
+                    onChange={(e) => setMappingAppVersion(e.target.value)}
+                    className="block w-28 border border-[#222222] bg-[#000000] px-2.5 py-1.5 text-[11.5px] text-[#f0f0f0]"
+                  />
+                </label>
+                <label className="space-y-1 text-[10px] uppercase text-[#777777] flex-1 min-w-[200px]">
+                  <span>mapping.txt</span>
+                  <input
+                    type="file"
+                    accept=".txt,.map"
+                    onChange={(e) => setMappingFile(e.target.files?.[0] ?? null)}
+                    className="block w-full border border-[#222222] bg-[#000000] px-2.5 py-1 text-[11px] text-[#cccccc]"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={uploadingMapping}
+                  onClick={() => void handleUploadMapping()}
+                  className="bg-[#ddf477] px-4 py-1.5 text-[11px] font-bold uppercase text-[#000000] disabled:opacity-50"
+                >
+                  {uploadingMapping ? "GZIP..." : "UPLOAD MAPPING"}
+                </button>
+              </div>
+              {mappingFeedback && <div className="mt-2 text-[11px] text-[#00ff88]">{mappingFeedback}</div>}
+              {stability.mappings.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {stability.mappings.map((m) => (
                     <span
-                      key={z.query}
-                      className="rounded-xl border border-amber-300/25 bg-amber-500/10 px-3 py-1.5 text-[12.5px]"
+                      key={m.versionCode}
+                      className="border border-[#242424] bg-[#000000] px-2.5 py-1 text-[10.5px] text-[#cccccc]"
                     >
-                      <span className="font-medium text-[#f7f5ea]">{z.query}</span>{" "}
-                      <span className="wihub-tabular text-amber-200">({z.searches}x)</span>
+                      <span className="text-[#00ff88]">●</span> code:{m.versionCode} v{m.appVersion || "?"} ·{" "}
+                      {fmtBytes(m.sizeBytes)}
                     </span>
                   ))}
                 </div>
               )}
-            </SectionPanel>
-
-            <SectionPanel title="Busca: Texto vs Voz (ASR)" subtitle="Volume, taxa de zero-results e latência p50">
-              {business.search.modes.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Sem eventos de busca registrados ainda.</p>
-              ) : (
-                <table className="w-full text-left text-[12.5px]">
-                  <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
-                    <tr>
-                      <th className="py-2 pr-2">Entrada</th>
-                      <th className="py-2 px-2">Buscas</th>
-                      <th className="py-2 px-2">Zero-res</th>
-                      <th className="py-2 px-2">Erros ASR</th>
-                      <th className="py-2 pl-2">p50</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
-                    {business.search.modes.map((m) => (
-                      <tr key={m.inputMode}>
-                        <td className="py-2 pr-2 font-medium">{m.inputMode}</td>
-                        <td className="py-2 px-2">{m.searches}</td>
-                        <td className="py-2 px-2 text-amber-300">{m.zeroResults}</td>
-                        <td className="py-2 px-2 text-rose-300">{m.asrErrors}</td>
-                        <td className="py-2 pl-2">{fmtMs(m.p50Ms)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </SectionPanel>
+            </NocPanel>
           </div>
+        )}
 
-          {/* Audited is_exempt Management */}
-          <SectionPanel
-            title="Gestão Auditada de Contas Isentas (is_exempt)"
-            subtitle="Qualquer concessão ou revogação grava log permanente em admin_audit_logs"
-          >
-            <div className="flex flex-wrap gap-2.5">
-              <input
-                type="text"
-                value={exemptQuery}
-                onChange={(e) => setExemptQuery(e.target.value)}
-                placeholder="Buscar conta por e-mail..."
-                className="flex-1 min-w-[200px] rounded-xl border border-[#f7f5ea]/15 bg-black/30 px-3.5 py-2 text-[13px]"
+        {/* ================================================================ */}
+        {/* MODULE 05: BUSINESS & BI                                         */}
+        {/* ================================================================ */}
+        {activeTab === "business" && business && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              <NocKpiCell
+                code="REV.01"
+                label="RECEITA PRODUÇÃO (REAL)"
+                value={fmtBrl(business.revenueSplit.prodRevenueCents)}
+                sub={`${business.revenueSplit.prodApprovedCount} pagamento(s) reais aprovados`}
+                tone="ok"
               />
-              <input
-                type="text"
-                value={exemptReason}
-                onChange={(e) => setExemptReason(e.target.value)}
-                placeholder="Motivo para auditoria (ex.: família, beta tester)..."
-                className="flex-1 min-w-[220px] rounded-xl border border-[#f7f5ea]/15 bg-black/30 px-3.5 py-2 text-[13px]"
+              <NocKpiCell
+                code="REV.02"
+                label="VOLUME SANDBOX (TESTE)"
+                value={fmtBrl(business.revenueSplit.sandboxRevenueCents)}
+                sub={`${business.revenueSplit.sandboxApprovedCount} teste(s) isolados da receita real`}
+                tone="info"
               />
-              <button
-                type="button"
-                onClick={() => void loadExemptUsers(exemptQuery)}
-                className="rounded-xl border border-[#f7f5ea]/20 px-4 py-2 text-[13px] font-semibold hover:bg-[#f7f5ea]/10"
-              >
-                Buscar
-              </button>
+              <NocKpiCell
+                code="FUN.01"
+                label="PAREAMENTO QR (CONSUMED/START)"
+                value={`${business.pairingFunnel.consumed} / ${business.pairingFunnel.started}`}
+                sub={`Aprov: ${business.pairingFunnel.approved} · Expir: ${business.pairingFunnel.expired}`}
+                tone="lime"
+              />
+              <NocKpiCell
+                code="FUN.02"
+                label="TRIALS & ANTI-ABUSO"
+                value={business.pairingFunnel.trialGranted}
+                sub={`Negados: ${business.pairingFunnel.deniedDeviceUsed} TV usada · ${business.pairingFunnel.deniedAccountUsed} conta usada`}
+                tone="default"
+              />
             </div>
-            {exemptFeedback && <p className="text-[12.5px] text-[#ddf477]">{exemptFeedback}</p>}
-            {exemptUsers.length > 0 && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[12.5px]">
-                  <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
-                    <tr>
-                      <th className="py-2 pr-2">Conta</th>
-                      <th className="py-2 px-2">TVs</th>
-                      <th className="py-2 px-2">Status</th>
-                      <th className="py-2 pl-2 text-right">Ação</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#f7f5ea]/8">
-                    {exemptUsers.map((u) => (
-                      <tr key={u.id}>
-                        <td className="py-2 pr-2">
-                          <span className="font-medium text-[#f7f5ea]">{u.email}</span>
-                          {u.isAdmin && (
-                            <span className="ml-2 rounded bg-[#ddf477]/20 px-1.5 py-0.5 text-[10.5px] text-[#ddf477]">
-                              ADMIN
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2 px-2 wihub-tabular">{u.activeDevices}</td>
-                        <td className="py-2 px-2">
-                          {u.isExempt ? (
-                            <span className="text-[#ddf477] font-semibold">Isenta</span>
-                          ) : (
-                            <span className="text-[#f7f5ea]/55">Padrão</span>
-                          )}
-                        </td>
-                        <td className="py-2 pl-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleExempt(u.id, !u.isExempt)}
-                            className={`rounded-lg px-3 py-1 text-[11.5px] font-semibold ${
-                              u.isExempt
-                                ? "border border-rose-400/35 text-rose-200 hover:bg-rose-500/15"
-                                : "bg-[#ddf477] text-[#081413]"
-                            }`}
-                          >
-                            {u.isExempt ? "Revogar isenção" : "Conceder isenção"}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </SectionPanel>
 
-          {/* Manual Rollup & 60d/90d Retention Maintenance */}
-          <SectionPanel
-            title="Retenção LGPD & Rollups Diários (60d / 90d)"
-            subtitle="Cron automático diário às 04:00 UTC (vercel.json + CRON_SECRET). Consolida daily_audit_rollups antes de expurgar tabelas brutas >60d e crashes >90d; subscription_events e admin_audit_logs são permanentes."
-            action={
-              <button
-                type="button"
-                disabled={runningMaintenance}
-                onClick={() => void handleRunMaintenance()}
-                className="rounded-xl bg-[#ddf477] px-4 py-2 text-[12.5px] font-bold text-[#081413] hover:brightness-95 disabled:opacity-50"
+            {/* End-to-End Conversion Funnel Visual */}
+            <NocPanel
+              code="// 05.1"
+              title="FUNIL END-TO-END (TV ONBOARDING → QR → TRIAL → PAYWALL → PAGO)"
+              subtitle={`onboarding_deferred: ${business.tvFunnel.onboardingDeferred} · offline_expired: ${business.tvFunnel.licenseOfflineExpired}`}
+            >
+              {(() => {
+                const steps = [
+                  { label: "01 · QR GERADO (TV)", val: business.pairingFunnel.started, color: "bg-[#00d4ff]" },
+                  { label: "02 · APROVADO CELULAR", val: business.pairingFunnel.approved, color: "bg-[#00d4ff]" },
+                  { label: "03 · CONSUMIDO TV", val: business.pairingFunnel.consumed, color: "bg-[#ddf477]" },
+                  { label: "04 · TRIAL CONCEDIDO", val: business.pairingFunnel.trialGranted, color: "bg-[#ddf477]" },
+                  { label: "05 · GRACE BANNER VISTO", val: business.tvFunnel.graceBannerShown, color: "bg-[#ffb000]" },
+                  { label: "06 · PAYWALL ABERTO", val: business.tvFunnel.paywallOpened, color: "bg-[#ffb000]" },
+                  { label: "07 · APOIO PAGO (PROD)", val: business.revenueSplit.prodApprovedCount, color: "bg-[#00ff88]" },
+                ];
+                const maxVal = Math.max(1, ...steps.map((s) => s.val));
+                return (
+                  <div className="space-y-2">
+                    {steps.map((st, i) => {
+                      const prev = i > 0 ? steps[i - 1].val : st.val;
+                      const convPct = i > 0 && prev > 0 ? Math.round((st.val / prev) * 100) : null;
+                      const barPct = Math.min(100, (st.val / maxVal) * 100);
+                      return (
+                        <div key={st.label} className="grid grid-cols-[195px_1fr_95px] items-center gap-3 text-[11px]">
+                          <span className="text-[#a0a0a0] truncate">{st.label}</span>
+                          <div className="h-3.5 border border-[#1c1c1c] bg-[#0a0a0a]">
+                            <div className={`h-full ${st.color}`} style={{ width: `${barPct}%` }} />
+                          </div>
+                          <span className="text-right font-bold text-[#f0f0f0]">
+                            {st.val}{" "}
+                            {convPct !== null && (
+                              <span className="text-[10px] font-normal text-[#777777]">({convPct}%)</span>
+                            )}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </NocPanel>
+
+            {/* Surface Attribution + Top Watched */}
+            <div className="grid gap-3 lg:grid-cols-2">
+              <NocPanel
+                code="// 05.2"
+                title="ATRIBUIÇÃO POR SUPERFÍCIE (ORIGIN_SURFACE)"
+                subtitle="qual área da TV gera mais horas e melhor conversão de Play"
+                noPadding
               >
-                {runningMaintenance ? "Executando..." : "Executar Rollup & Expurgo (60d)"}
-              </button>
-            }
-          >
-            {maintenanceFeedback ? (
-              <p className="text-[12.5px] text-[#ddf477]">{maintenanceFeedback}</p>
-            ) : (
-              <p className="text-[12.5px] text-[#f7f5ea]/60">
-                Use o botão acima para rodar imediatamente o rollup idempotente e a limpeza sob demanda (ação registrada em{" "}
-                <code className="text-[#f7f5ea]/80">admin_audit_logs</code>).
-              </p>
-            )}
-          </SectionPanel>
-
-          {/* Webhooks & Operational Health */}
-          <div className="grid gap-5 lg:grid-cols-2">
-            <SectionPanel title="Últimos Webhooks (Mercado Pago)" subtitle="Assinatura HMAC, status HTTP e resultado">
-              {business.recentWebhooks.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Nenhum webhook registrado ainda.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[12px]">
-                    <thead className="text-[#f7f5ea]/50 border-b border-[#f7f5ea]/10">
+                {business.originAttribution.length === 0 ? (
+                  <div className="p-4 text-[11px] text-[#555555]">Sem sessões atribuídas no período.</div>
+                ) : (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase text-[#666666]">
                       <tr>
-                        <th className="py-1.5 pr-2">Quando</th>
-                        <th className="py-1.5 px-2">Status</th>
-                        <th className="py-1.5 px-2">Resultado</th>
-                        <th className="py-1.5 pl-2">ID</th>
+                        <th className="px-3 py-2">Superfície</th>
+                        <th className="px-3 py-2 text-right">Sessões</th>
+                        <th className="px-3 py-2 text-right">Sucesso</th>
+                        <th className="px-3 py-2 text-right">Horas</th>
+                        <th className="px-3 py-2 text-right">TTFF P50</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#f7f5ea]/8 wihub-tabular">
-                      {business.recentWebhooks.map((w) => (
-                        <tr key={w.id}>
-                          <td className="py-1.5 pr-2 text-[#f7f5ea]/65">{fmtDateTime(w.createdAt)}</td>
-                          <td className={`py-1.5 px-2 font-semibold ${w.httpStatus >= 400 ? "text-rose-300" : "text-[#ddf477]"}`}>
-                            {w.httpStatus} {!w.signatureValid && "(sig!)"}
+                    <tbody className="divide-y divide-[#141414]">
+                      {business.originAttribution.map((o) => (
+                        <tr key={o.surface}>
+                          <td className="px-3 py-1.5 font-bold text-[#ddf477]">{o.surface}</td>
+                          <td className="px-3 py-1.5 text-right">{o.sessions}</td>
+                          <td className={`px-3 py-1.5 text-right font-bold ${healthColorHex(o.successPct)}`}>
+                            {o.successPct}%
                           </td>
-                          <td className="py-1.5 px-2">{w.outcome}</td>
-                          <td className="py-1.5 pl-2 font-mono text-[#f7f5ea]/55">{w.externalId || "—"}</td>
+                          <td className="px-3 py-1.5 text-right">{o.watchedHours}h</td>
+                          <td className="px-3 py-1.5 text-right text-[#00d4ff]">{fmtMs(o.ttffP50Ms)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </NocPanel>
+
+              <NocPanel code="// 05.3" title="MIX DE PAGAMENTOS & ELASTICIDADE PWYW" noPadding>
+                <div className="p-3 space-y-3">
+                  {business.paymentMix.length === 0 ? (
+                    <div className="text-[11px] text-[#555555]">Sem pagamentos de produção no período.</div>
+                  ) : (
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="border-b border-[#1c1c1c] text-[10px] uppercase text-[#666666]">
+                        <tr>
+                          <th className="py-1.5">Método</th>
+                          <th className="py-1.5 text-right">Aprov/Pend/Rej</th>
+                          <th className="py-1.5 text-right">Receita</th>
+                          <th className="py-1.5 text-right">Ticket</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#141414]">
+                        {business.paymentMix.map((p) => (
+                          <tr key={p.method}>
+                            <td className="py-1.5 font-bold">{p.method}</td>
+                            <td className="py-1.5 text-right">
+                              <span className="text-[#00ff88]">{p.approvedCount}</span>/{p.pendingCount}/
+                              <span className="text-[#ff3355]">{p.rejectedCount}</span>
+                            </td>
+                            <td className="py-1.5 text-right font-bold text-[#ddf477]">{fmtBrl(p.revenueCents)}</td>
+                            <td className="py-1.5 text-right">{fmtBrl(p.avgCents)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  {business.economyElasticity.length > 0 && (
+                    <div className="border-t border-[#1c1c1c] pt-2.5">
+                      <div className="text-[10px] uppercase tracking-[0.12em] text-[#666666] mb-1.5">
+                        ELASTICIDADE POR ECONOMY_BAND
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {business.economyElasticity.map((el) => (
+                          <div key={el.economyBand} className="border border-[#1c1c1c] bg-[#000000] p-2 text-[11px]">
+                            <div className="text-[#888888]">{el.economyBand}</div>
+                            <div className="font-bold text-[#ddf477]">
+                              {fmtBrl(el.avgCents)} <span className="text-[#666666]">({el.paymentsCount}x)</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </NocPanel>
+            </div>
+
+            {/* Search Audit & Top Watched */}
+            <div className="grid gap-3 lg:grid-cols-3">
+              <NocPanel code="// 05.4" title="TOP ASSISTIDOS (CLOUD)" noPadding>
+                {business.topWatchedCloud.length === 0 ? (
+                  <div className="p-4 text-[11px] text-[#555555]">Sem histórico recente.</div>
+                ) : (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase text-[#666666]">
+                      <tr>
+                        <th className="px-3 py-2">Título</th>
+                        <th className="px-3 py-2 text-right">Contas</th>
+                        <th className="px-3 py-2 text-right">Concl.</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#141414]">
+                      {business.topWatchedCloud.slice(0, 10).map((t) => (
+                        <tr key={t.contentId}>
+                          <td className="px-3 py-1.5 truncate max-w-[180px]" title={t.title}>
+                            <span className="font-bold text-[#f0f0f0]">{t.title}</span>{" "}
+                            <span className="text-[10px] text-[#666666]">{t.mediaType}</span>
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-bold text-[#ddf477]">{t.uniqueAccounts}</td>
+                          <td className="px-3 py-1.5 text-right text-[#888888]">{t.completions}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </NocPanel>
+
+              <NocPanel code="// 05.5" title="BUSCA: TEXTO VS VOZ (ASR)" noPadding>
+                {business.search.modes.length === 0 ? (
+                  <div className="p-4 text-[11px] text-[#555555]">Sem eventos de busca no período.</div>
+                ) : (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase text-[#666666]">
+                      <tr>
+                        <th className="px-3 py-2">Modo</th>
+                        <th className="px-3 py-2 text-right">Buscas</th>
+                        <th className="px-3 py-2 text-right">Zero</th>
+                        <th className="px-3 py-2 text-right">ASR Err</th>
+                        <th className="px-3 py-2 text-right">P50</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#141414]">
+                      {business.search.modes.map((m) => (
+                        <tr key={m.inputMode}>
+                          <td className="px-3 py-1.5 font-bold uppercase">{m.inputMode}</td>
+                          <td className="px-3 py-1.5 text-right">{m.searches}</td>
+                          <td className="px-3 py-1.5 text-right text-[#ffb000]">{m.zeroResults}</td>
+                          <td className="px-3 py-1.5 text-right text-[#ff3355]">{m.asrErrors}</td>
+                          <td className="px-3 py-1.5 text-right text-[#00d4ff]">{fmtMs(m.p50Ms)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </NocPanel>
+
+              <NocPanel code="// 05.6" title="ZERO-RESULTS (BURACOS CATÁLOGO)">
+                {business.search.zeroResults.length === 0 ? (
+                  <div className="text-[11px] text-[#555555]">Nenhuma busca sem resultado no período.</div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {business.search.zeroResults.map((z) => (
+                      <span
+                        key={z.query}
+                        className="border border-[#ffb000]/50 bg-[#140d00] px-2 py-0.5 text-[11px] text-[#ffd166]"
+                      >
+                        &quot;{z.query}&quot; <span className="font-bold">({z.searches}x)</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </NocPanel>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* MODULE 06: OPS & DATABASE (ON-DEMAND, ZERO COUNT(*))             */}
+        {/* ================================================================ */}
+        {activeTab === "ops" && ops && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              <NocKpiCell
+                code="DB.01"
+                label="NEON POSTGRES TOTAL SIZE"
+                value={fmtBytes(ops.database.totalBytes)}
+                sub={`${ops.database.tables.length} tabelas monitoradas via pg_stat_user_tables`}
+                tone="info"
+              />
+              <NocKpiCell
+                code="CRON.01"
+                label="VERCEL CRON SCHEDULE"
+                value="ARMED · 04:00Z"
+                sub={`Último rollup: ${fmtDateTime(ops.retention.lastRollupAt)}`}
+                tone="ok"
+                led="ok"
+              />
+              <NocKpiCell
+                code="RET.01"
+                label="RETENÇÃO LGPD ATIVA"
+                value={`${ops.retention.rawDays}D / ${ops.retention.crashDays}D / ${ops.retention.expiredTokensHours}H`}
+                sub="Bruto 60d · Crashes 90d · Tokens expirados 24h"
+                tone="lime"
+              />
+              <NocKpiCell
+                code="OPS.01"
+                label="WEBHOOKS / OPS / AUDIT"
+                value={`${ops.recentWebhooks.length} · ${ops.recentOperational.length} · ${ops.recentAuditLogs.length}`}
+                sub="Registros recentes de MP, Resend, OAuth & Admin"
+                tone="default"
+              />
+            </div>
+
+            {/* Neon Database Table Health (pg_stat_user_tables) + Maintenance Console */}
+            <div className="grid gap-3 lg:grid-cols-3">
+              <div className="lg:col-span-2">
+                <NocPanel
+                  code="// 06.1"
+                  title="NEON POSTGRES — SAÚDE DAS TABELAS (PG_STAT_USER_TABLES)"
+                  subtitle="estimativa instantânea sem COUNT(*) · carregado sob demanda"
+                  noPadding
+                >
+                  <div className="max-h-[340px] overflow-auto">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="sticky top-0 border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase text-[#666666]">
+                        <tr>
+                          <th className="px-3 py-2">Tabela</th>
+                          <th className="px-3 py-2 text-right">Linhas (est.)</th>
+                          <th className="px-3 py-2 text-right">Dead Tuples</th>
+                          <th className="px-3 py-2 text-right">Total</th>
+                          <th className="px-3 py-2 text-right">Índices</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#141414]">
+                        {ops.database.tables.map((t) => (
+                          <tr key={t.tableName} className="hover:bg-[#0a0a0a]">
+                            <td className="px-3 py-1.5 font-bold text-[#f0f0f0]">{t.tableName}</td>
+                            <td className="px-3 py-1.5 text-right text-[#00d4ff]">{t.estRows.toLocaleString("pt-BR")}</td>
+                            <td
+                              className={`px-3 py-1.5 text-right ${
+                                t.deadRows > 500 ? "text-[#ffb000]" : "text-[#666666]"
+                              }`}
+                            >
+                              {t.deadRows}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-bold">{fmtBytes(t.totalBytes)}</td>
+                            <td className="px-3 py-1.5 text-right text-[#777777]">{fmtBytes(t.indexBytes)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </NocPanel>
+              </div>
+
+              <NocPanel
+                code="// 06.2"
+                title="CONSOLE DE ROLLUP & EXPURGO"
+                subtitle="POST /api/admin/maintenance (auditado)"
+                status="lime"
+              >
+                <div className="space-y-2.5 text-[11px]">
+                  <p className="text-[#888888] leading-relaxed">
+                    Executa primeiro os rollups idempotentes em{" "}
+                    <span className="text-[#ddf477]">daily_audit_rollups</span> e depois limpa bruto (&gt;60d),
+                    crashes (&gt;90d) e tokens expirados (&gt;24h).
+                  </p>
+                  <button
+                    type="button"
+                    disabled={runningMaintenance}
+                    onClick={() => void handleRunMaintenance()}
+                    className="w-full bg-[#ddf477] px-3 py-2 text-[11px] font-bold uppercase tracking-[0.1em] text-[#000000] hover:brightness-95 disabled:opacity-50"
+                  >
+                    {runningMaintenance ? "EXECUTANDO ROLLUP & EXPURGO..." : "▶ EXECUTAR ROLLUP & EXPURGO AGORA"}
+                  </button>
+                  {maintenanceOutput && (
+                    <pre className="max-h-44 overflow-auto border border-[#1c1c1c] bg-[#000000] p-2 text-[10px] text-[#00ff88]">
+                      {maintenanceOutput}
+                    </pre>
+                  )}
+                  {ops.retention.recentRollups.length > 0 && (
+                    <div className="border-t border-[#1c1c1c] pt-2">
+                      <div className="text-[10px] uppercase text-[#666666] mb-1">ÚLTIMOS ROLLUPS GRAVADOS</div>
+                      <div className="max-h-28 overflow-auto space-y-1 text-[10px]">
+                        {ops.retention.recentRollups.slice(0, 8).map((r, idx) => (
+                          <div key={`${r.day}-${r.metricGroup}-${r.metricKey}-${idx}`} className="flex justify-between text-[#888888]">
+                            <span>
+                              {r.day} · <span className="text-[#00d4ff]">{r.metricGroup}:{r.metricKey}</span>
+                            </span>
+                            <span>{fmtTimeOnly(r.updatedAt)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </NocPanel>
+            </div>
+
+            {/* Audited is_exempt Management */}
+            <NocPanel
+              code="// 06.3"
+              title="GESTÃO AUDITADA DE CONTAS ISENTAS (IS_EXEMPT)"
+              subtitle="ação administrativa gravada permanentemente em admin_audit_logs"
+            >
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={exemptQuery}
+                  onChange={(e) => setExemptQuery(e.target.value)}
+                  placeholder="Filtrar conta por e-mail..."
+                  className="flex-1 min-w-[200px] border border-[#222222] bg-[#000000] px-3 py-1.5 text-[11.5px] text-[#f0f0f0]"
+                />
+                <input
+                  type="text"
+                  value={exemptReason}
+                  onChange={(e) => setExemptReason(e.target.value)}
+                  placeholder="Motivo para trilha de auditoria..."
+                  className="flex-1 min-w-[220px] border border-[#222222] bg-[#000000] px-3 py-1.5 text-[11.5px] text-[#f0f0f0]"
+                />
+                <button
+                  type="button"
+                  onClick={() => void loadExemptUsers(exemptQuery)}
+                  className="border border-[#2a2a2a] bg-[#0a0a0a] px-4 py-1.5 text-[11px] font-bold uppercase text-[#e6e6e6] hover:border-[#ddf477]"
+                >
+                  BUSCAR
+                </button>
+              </div>
+              {exemptFeedback && <div className="mt-2 text-[11px] text-[#00ff88]">{exemptFeedback}</div>}
+              {exemptUsers.length > 0 && (
+                <div className="mt-3 overflow-x-auto border border-[#1c1c1c]">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase text-[#666666]">
+                      <tr>
+                        <th className="px-3 py-2">Conta</th>
+                        <th className="px-3 py-2 text-right">TVs</th>
+                        <th className="px-3 py-2">Status</th>
+                        <th className="px-3 py-2 text-right">Ação</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#141414]">
+                      {exemptUsers.map((u) => (
+                        <tr key={u.id}>
+                          <td className="px-3 py-1.5">
+                            <span className="font-bold text-[#f0f0f0]">{u.email}</span>
+                            {u.isAdmin && (
+                              <span className="ml-2 border border-[#ddf477]/60 px-1 text-[9px] font-bold text-[#ddf477]">
+                                ADMIN
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-1.5 text-right">{u.activeDevices}</td>
+                          <td className="px-3 py-1.5 font-bold">
+                            {u.isExempt ? (
+                              <span className="text-[#00ff88]">ISENTA</span>
+                            ) : (
+                              <span className="text-[#666666]">PADRÃO</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-1.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleExempt(u.id, !u.isExempt)}
+                              className={`px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                                u.isExempt
+                                  ? "border border-[#ff3355] text-[#ff3355] hover:bg-[#ff3355] hover:text-[#000000]"
+                                  : "bg-[#ddf477] text-[#000000]"
+                              }`}
+                            >
+                              {u.isExempt ? "REVOGAR" : "CONCEDER"}
+                            </button>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
               )}
-            </SectionPanel>
+            </NocPanel>
 
-            <SectionPanel title="Saúde Operacional & Trilha Admin" subtitle="Erros de Resend OTP, Google OAuth, API MP, Rate-Limit e admin_audit_logs">
-              {business.recentOperational.length === 0 && business.recentAuditLogs.length === 0 ? (
-                <p className="text-[13px] text-[#f7f5ea]/50">Nenhum evento operacional ou log administrativo ainda.</p>
-              ) : (
-                <div className="space-y-2 max-h-72 overflow-auto">
-                  {business.recentOperational.map((o) => (
-                    <div key={`op-${o.id}`} className="rounded-xl bg-black/25 px-3 py-2 text-[12px]">
-                      <div className="flex justify-between gap-2">
-                        <span className={o.severity === "error" ? "font-semibold text-rose-300" : "font-semibold text-amber-200"}>
-                          {o.category} · {o.code}
-                        </span>
-                        <span className="text-[#f7f5ea]/45 wihub-tabular">{fmtDateTime(o.createdAt)}</span>
+            {/* Webhooks + Operational Health + Admin Audit Log */}
+            <div className="grid gap-3 lg:grid-cols-2">
+              <NocPanel code="// 06.4" title="WEBHOOKS MERCADO PAGO" noPadding>
+                {ops.recentWebhooks.length === 0 ? (
+                  <div className="p-4 text-[11px] text-[#555555]">Nenhum webhook recebido ainda.</div>
+                ) : (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#1c1c1c] bg-[#080808] text-[10px] uppercase text-[#666666]">
+                      <tr>
+                        <th className="px-3 py-2">Hora</th>
+                        <th className="px-3 py-2">HTTP</th>
+                        <th className="px-3 py-2">Outcome</th>
+                        <th className="px-3 py-2">External ID</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#141414]">
+                      {ops.recentWebhooks.map((w) => (
+                        <tr key={w.id}>
+                          <td className="px-3 py-1.5 text-[#777777]">{fmtDateTime(w.createdAt)}</td>
+                          <td
+                            className={`px-3 py-1.5 font-bold ${
+                              w.httpStatus >= 400 || !w.signatureValid ? "text-[#ff3355]" : "text-[#00ff88]"
+                            }`}
+                          >
+                            {w.httpStatus} {!w.signatureValid && "[BAD_SIG]"}
+                          </td>
+                          <td className="px-3 py-1.5">{w.outcome}</td>
+                          <td className="px-3 py-1.5 text-[#777777]">{w.externalId || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </NocPanel>
+
+              <NocPanel code="// 06.5" title="LOGS OPERACIONAIS & TRILHA ADMIN_AUDIT_LOGS">
+                {ops.recentOperational.length === 0 && ops.recentAuditLogs.length === 0 ? (
+                  <div className="text-[11px] text-[#555555]">Sem registros operacionais ou administrativos.</div>
+                ) : (
+                  <div className="max-h-64 overflow-auto space-y-1.5 text-[11px]">
+                    {ops.recentOperational.map((o) => (
+                      <div key={`op-${o.id}`} className="border border-[#1c1c1c] bg-[#000000] px-2.5 py-1.5">
+                        <div className="flex justify-between gap-2">
+                          <span className={o.severity === "error" ? "font-bold text-[#ff3355]" : "font-bold text-[#ffb000]"}>
+                            [{o.category}] {o.code}
+                          </span>
+                          <span className="text-[#555555]">{fmtDateTime(o.createdAt)}</span>
+                        </div>
+                        {o.message && <div className="text-[#888888]">{o.message}</div>}
                       </div>
-                      {o.message && <div className="mt-0.5 text-[#f7f5ea]/70">{o.message}</div>}
-                    </div>
-                  ))}
-                  {business.recentAuditLogs.map((a) => (
-                    <div key={`aud-${a.id}`} className="rounded-xl border border-[#ddf477]/20 bg-[#ddf477]/[0.04] px-3 py-2 text-[12px]">
-                      <div className="flex justify-between gap-2">
-                        <span className="font-semibold text-[#ddf477]">AUDIT · {a.action}</span>
-                        <span className="text-[#f7f5ea]/45 wihub-tabular">{fmtDateTime(a.createdAt)}</span>
+                    ))}
+                    {ops.recentAuditLogs.map((a) => (
+                      <div key={`aud-${a.id}`} className="border border-[#ddf477]/30 bg-[#070902] px-2.5 py-1.5">
+                        <div className="flex justify-between gap-2">
+                          <span className="font-bold text-[#ddf477]">AUDIT :: {a.action}</span>
+                          <span className="text-[#666666]">{fmtDateTime(a.createdAt)}</span>
+                        </div>
+                        <div className="text-[10px] text-[#999999] truncate">
+                          {a.targetType}:{a.targetId} {JSON.stringify(a.details)}
+                        </div>
                       </div>
-                      <div className="mt-0.5 text-[#f7f5ea]/65 font-mono text-[11px]">
-                        {a.targetType}:{a.targetId} {JSON.stringify(a.details)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </SectionPanel>
+                    ))}
+                  </div>
+                )}
+              </NocPanel>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+
+        {/* Loading placeholder when switching to an unloaded tab */}
+        {((activeTab === "player" && !player) ||
+          (activeTab === "sources" && !sources) ||
+          (activeTab === "stability" && !stability) ||
+          (activeTab === "business" && !business) ||
+          (activeTab === "ops" && !ops)) && (
+          <div className="border border-[#1c1c1c] bg-[#050505] p-8 text-center text-[11.5px] text-[#777777]">
+            <NocLed status="lime" blink className="mr-2" />
+            CARREGANDO TELEMETRIA DO MÓDULO [{activeTab.toUpperCase()}]...
+          </div>
+        )}
+      </main>
+
+      {/* ================= COMPACT NOC FOOTER STATUS LINE ================= */}
+      <footer className="border-t border-[#181818] bg-[#050505] px-3 py-1.5 text-[10px] text-[#555555] flex flex-wrap items-center justify-between gap-2">
+        <span>WIHUB NOC // FIRST-PARTY TELEMETRY · ZERO EXTERNAL SDKS · ZERO-PII TECHNICAL QUERIES</span>
+        <span>RETENTION: 60D RAW / 90D CRASHES / 24H EXPIRED TOKENS · CRON 04:00 UTC</span>
+      </footer>
     </div>
   );
 }

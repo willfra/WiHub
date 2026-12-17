@@ -221,18 +221,27 @@ describe("Admin RBAC, Remote Rules Normalization & Zero-PII Guarantee", () => {
     expect(hosts).toEqual(["badger.example.com", "otteravision.com", "crown"]);
   });
 
-  it("guarantees technical adminMetrics queries never join or expose users.email", () => {
+  it("guarantees technical adminMetrics queries (including live-feed, fleet and ops) never join users or use heavy COUNT(*) in ops", () => {
     const rawSource = fs.readFileSync(path.resolve(__dirname, "../lib/adminMetrics.ts"), "utf8");
     const codeOnly = rawSource
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .replace(/\/\/.*$/gm, "");
     expect(codeOnly).not.toMatch(/\bemail\b/i);
-    // Ensure technical tabs (sources, player, stability) never reference the users table at all
+    // Ensure technical tabs (sources, player, stability, live-feed, ops) never reference the users table at all
     const techStart = codeOnly.indexOf("export async function getAdminSourcesMetrics");
     const techEnd = codeOnly.indexOf("export async function getAdminBusinessMetrics");
     const techSection = codeOnly.slice(techStart, techEnd);
-    expect(techSection.length).toBeGreaterThan(200);
+    expect(techSection.length).toBeGreaterThan(500);
+    expect(techSection).toContain("export async function getAdminLiveFeed");
+    expect(techSection).toContain("export async function getAdminOpsMetrics");
     expect(techSection).not.toMatch(/\bFROM\s+users\b|\bJOIN\s+users\b/i);
+
+    // Ensure getAdminOpsMetrics relies on pg_stat_user_tables / pg_total_relation_size (zero COUNT(*))
+    const opsStart = codeOnly.indexOf("export async function getAdminOpsMetrics");
+    const opsSection = codeOnly.slice(opsStart, techEnd);
+    expect(opsSection).toContain("pg_stat_user_tables");
+    expect(opsSection).toContain("pg_total_relation_size");
+    expect(opsSection).not.toMatch(/COUNT\s*\(\s*\*\s*\)/i);
   });
 });
 
@@ -252,9 +261,10 @@ describe("Audit Retention, Daily Rollups & Vercel Cron Auth (Stage 4)", () => {
     expect(verifyCronSecret("Bearer short7", "short7")).toBe(false);
   });
 
-  it("enforces 60d raw / 90d crash / permanent business retention policy and runs rollups BEFORE deletes", () => {
+  it("enforces 60d raw / 90d crash / 24h expired tokens / permanent business retention policy and runs rollups BEFORE deletes", () => {
     expect(RETENTION_POLICY.rawTelemetryDays).toBe(60);
     expect(RETENTION_POLICY.crashReportsDays).toBe(90);
+    expect(RETENTION_POLICY.expiredTokensHours).toBe(24);
     expect(RETENTION_POLICY.permanentTables).toEqual([
       "daily_audit_rollups",
       "subscription_events",

@@ -9,7 +9,7 @@ interface SiteChromeProps {
   children: React.ReactNode;
 }
 
-const SPLIT_ROUTES = ["/entrar", "/ativar", "/apoiar"];
+const SPLIT_ROUTES = ["/entrar", "/ativar", "/apoiar", "/admin"];
 
 /**
  * Renders the top navigation bar and editorial footer ONLY on open-canvas pages (`/`, `/conta`, `/ajuda`, `/termos`, `/privacidade`).

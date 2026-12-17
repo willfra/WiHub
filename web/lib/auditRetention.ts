@@ -5,6 +5,7 @@ import { ensureAuditAndTelemetrySchema, getSql } from "./db";
 export const RETENTION_POLICY = {
   rawTelemetryDays: 60,
   crashReportsDays: 90,
+  expiredTokensHours: 24,
   permanentTables: [
     "daily_audit_rollups",
     "subscription_events",
@@ -69,6 +70,7 @@ export async function runAuditRollupAndPurge(
   const rollupDaysWindow = 2;
   const rawDays = RETENTION_POLICY.rawTelemetryDays;
   const crashDays = RETENTION_POLICY.crashReportsDays;
+  const expiredTokenHours = RETENTION_POLICY.expiredTokensHours;
 
   // ==========================================================================
   // PHASE 1: Idempotent Daily Rollups (MUST always run BEFORE any purge!)
@@ -312,12 +314,12 @@ export async function runAuditRollupAndPurge(
     `,
     sql`
       DELETE FROM support_handoff_tokens
-      WHERE expires_at < NOW() - make_interval(days => ${rawDays})
+      WHERE expires_at < NOW() - make_interval(hours => ${expiredTokenHours})
       RETURNING id
     `,
     sql`
       DELETE FROM auth_otp_codes
-      WHERE expires_at < NOW() - make_interval(days => ${rawDays})
+      WHERE expires_at < NOW() - make_interval(hours => ${expiredTokenHours})
       RETURNING id
     `,
     sql`

@@ -408,3 +408,55 @@ body {
     -webkit-backdrop-filter: none !important;
   }
 }
+
+/* ================= NOC / DATACENTER DEVOPS SHELL (FLAT #000, ZERO RADIUS, ZERO GRADIENTS) ================= */
+.noc-shell {
+  font-family: var(--font-noc-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  background-color: #000000;
+  color: #e6e6e6;
+  font-variant-numeric: tabular-nums;
+}
+
+.noc-shell * {
+  border-radius: 0px !important;
+}
+
+.noc-shell ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.noc-shell ::-webkit-scrollbar-track {
+  background: #050505;
+}
+.noc-shell ::-webkit-scrollbar-thumb {
+  background: #262626;
+}
+.noc-shell ::-webkit-scrollbar-thumb:hover {
+  background: #444444;
+}
+
+@keyframes nocLedBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.22; }
+}
+
+@keyframes nocLedCrit {
+  0%, 35% { opacity: 1; }
+  36%, 65% { opacity: 0.15; }
+  66%, 100% { opacity: 1; }
+}
+
+.noc-led-blink {
+  animation: nocLedBlink 1.3s steps(2, start) infinite;
+}
+
+.noc-led-crit {
+  animation: nocLedCrit 0.85s steps(2, start) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .noc-led-blink,
+  .noc-led-crit {
+    animation: none !important;
+  }
+}
