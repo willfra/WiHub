@@ -4,7 +4,9 @@ import com.wihub.tv.network.NetworkModule
 import com.wihub.tv.network.NetworkModule.awaitCall
 import com.wihub.tv.telemetry.TelemetryReporter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -144,37 +146,39 @@ object CreditsSegmentsClient {
         var timedOut = false
         var httpStatus: Int? = null
         var errKind: String? = null
-        val result: CachedEntry? = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
-            try {
-                httpClient.awaitCall(request).use { resp ->
-                    httpStatus = resp.code
-                    if (resp.code == 404) {
-                        return@withTimeoutOrNull CachedEntry(null)
+        val result: CachedEntry? = withContext(Dispatchers.IO) {
+            withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+                try {
+                    httpClient.awaitCall(request).use { resp ->
+                        httpStatus = resp.code
+                        if (resp.code == 404) {
+                            return@withTimeoutOrNull CachedEntry(null)
+                        }
+                        if (!resp.isSuccessful) {
+                            errKind = "http_${resp.code}"
+                            NetworkModule.safeLogWarn(
+                                LOG_TAG,
+                                "Credits lookup HTTP ${resp.code} for ${query.cacheKey}"
+                            )
+                            return@withTimeoutOrNull null
+                        }
+                        val body = resp.body?.string()
+                        CachedEntry(parseCreditsStartMs(body))
                     }
-                    if (!resp.isSuccessful) {
-                        errKind = "http_${resp.code}"
-                        NetworkModule.safeLogWarn(
-                            LOG_TAG,
-                            "Credits lookup HTTP ${resp.code} for ${query.cacheKey}"
-                        )
-                        return@withTimeoutOrNull null
-                    }
-                    val body = resp.body?.string()
-                    CachedEntry(parseCreditsStartMs(body))
+                } catch (tce: TimeoutCancellationException) {
+                    timedOut = true
+                    errKind = "timeout"
+                    null
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    errKind = t.javaClass.simpleName
+                    NetworkModule.safeLogWarn(
+                        LOG_TAG,
+                        "Credits lookup failed (${t.javaClass.simpleName}): ${t.message}"
+                    )
+                    null
                 }
-            } catch (tce: TimeoutCancellationException) {
-                timedOut = true
-                errKind = "timeout"
-                null
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                errKind = t.javaClass.simpleName
-                NetworkModule.safeLogWarn(
-                    LOG_TAG,
-                    "Credits lookup failed (${t.javaClass.simpleName}): ${t.message}"
-                )
-                null
             }
         }
         val latencyMs = (System.currentTimeMillis() - startedAtMs).toInt().coerceAtLeast(0)

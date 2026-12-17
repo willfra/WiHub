@@ -107,6 +107,51 @@ object StreamProbeUtils {
         return false
     }
 
+    const val PROBE_RANGE_HEADER = "bytes=0-16383"
+    const val PROBE_TIMEOUT_MS = 2_500L
+
+    data class BufferPolicy(
+        val minBufferMs: Int,
+        val maxBufferMs: Int,
+        val bufferForPlaybackMs: Int,
+        val bufferForPlaybackAfterRebufferMs: Int
+    )
+
+    /**
+     * Tuned ExoPlayer buffer policy: fast first-frame startup (`bufferForPlaybackMs`)
+     * paired with conservative `bufferForPlaybackAfterRebufferMs` to preserve 0 rebuffers.
+     */
+    fun computeBufferPolicy(isTrailer: Boolean, isLowRam: Boolean): BufferPolicy = when {
+        isTrailer -> BufferPolicy(
+            minBufferMs = 3_000,
+            maxBufferMs = 12_000,
+            bufferForPlaybackMs = 800,
+            bufferForPlaybackAfterRebufferMs = 2_500
+        )
+        isLowRam -> BufferPolicy(
+            minBufferMs = 8_000,
+            maxBufferMs = 20_000,
+            bufferForPlaybackMs = 800,
+            bufferForPlaybackAfterRebufferMs = 3_500
+        )
+        else -> BufferPolicy(
+            minBufferMs = 10_000,
+            maxBufferMs = 25_000,
+            bufferForPlaybackMs = 1_000,
+            bufferForPlaybackAfterRebufferMs = 3_500
+        )
+    }
+
+    /**
+     * Accepts both HTTP 200 (server ignored Range) and HTTP 206 (Partial Content) for 16 KB probes.
+     */
+    fun isAcceptedProbeStatus(httpCode: Int): Boolean = httpCode == 200 || httpCode == 206
+
+    /**
+     * When ExoPlayer receives an auth/gone status on a redirected final URL, fall back to rawUrl.
+     */
+    fun shouldFallbackFromRedirectUrl(httpCode: Int): Boolean = httpCode in setOf(401, 403, 404, 410)
+
     fun hasVolatileRedirectToken(rawUrl: String, finalUrl: String): Boolean {
         if (finalUrl == rawUrl) return false
         val lowFinal = finalUrl.lowercase()

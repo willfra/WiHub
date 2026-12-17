@@ -115,8 +115,8 @@ export function AdminDashboardClient({
   const [rulesFeedback, setRulesFeedback] = useState<string | null>(null);
 
   // R8 Mapping & Retrace state
-  const [mappingVersionCode, setMappingVersionCode] = useState("34");
-  const [mappingAppVersion, setMappingAppVersion] = useState("1.20.0");
+  const [mappingVersionCode, setMappingVersionCode] = useState("35");
+  const [mappingAppVersion, setMappingAppVersion] = useState("1.20.1");
   const [mappingFile, setMappingFile] = useState<File | null>(null);
   const [uploadingMapping, setUploadingMapping] = useState(false);
   const [mappingFeedback, setMappingFeedback] = useState<string | null>(null);

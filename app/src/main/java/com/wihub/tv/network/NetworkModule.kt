@@ -203,8 +203,9 @@ object NetworkModule {
 
     val probeClient: OkHttpClient by lazy {
         playbackClient.newBuilder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(2_500, TimeUnit.MILLISECONDS)
+            .readTimeout(2_500, TimeUnit.MILLISECONDS)
+            .callTimeout(2_500, TimeUnit.MILLISECONDS)
             .build()
     }
 

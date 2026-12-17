@@ -220,6 +220,11 @@ class MainActivity : WiHubBaseActivity() {
     private var readyContinue: Boolean = false
     private var readyWeather: Boolean = false
     private var readyCatalog: Boolean = false
+    @Volatile
+    private var pendingAcrylicSourceBitmap: Bitmap? = null
+    @Volatile
+    private var pendingAcrylicSourceKey: String? = null
+    private var deferredAcrylicBlurJob: Job? = null
 
     // App context modal & drag-and-drop reorder state
     private var selectedAppForModal: InstalledApp? = null
@@ -515,6 +520,10 @@ class MainActivity : WiHubBaseActivity() {
 
     override fun onStop() {
         if (!isChangingConfigurations) {
+            deferredAcrylicBlurJob?.cancel()
+            deferredAcrylicBlurJob = null
+            pendingAcrylicSourceBitmap = null
+            pendingAcrylicSourceKey = null
             wallpaperView.setImageDrawable(null)
             loadedWallpaperKey = null
             PosterFailureAggregator.shared.flushIfPending()
@@ -2168,76 +2177,83 @@ class MainActivity : WiHubBaseActivity() {
             currentConfig = cfg
             updateAutoLocationLabel()
 
-            loadWallpaperIfNeeded(cfg)
-            readyWallpaper = true
-            ColdStartTracker.processInstance.markWallpaperReady(SystemClock.elapsedRealtime())
+            // Launch Wallpaper, Apps/Inputs, Continue Watching and Weather in parallel
+            // so 1 GB RAM TVs never stack wallpaper decode + acrylic blur ahead of apps/continue!
+            launch {
+                loadWallpaperIfNeeded(cfg, deferAcrylicBlur = splashActive)
+                readyWallpaper = true
+                ColdStartTracker.processInstance.markWallpaperReady(SystemClock.elapsedRealtime())
+                checkSplashReadiness()
+            }
 
-            val hiddenSet = cfg.hiddenPackages.toSet()
-            val userHiddenSet = cfg.userHiddenApps.toSet()
-            val needAppsReload = appsDirty ||
-                lastLoadedHiddenPackages != hiddenSet ||
-                lastLoadedUserHidden != userHiddenSet ||
-                lastLoadedAppOrder != cfg.appOrder
+            launch {
+                val hiddenSet = cfg.hiddenPackages.toSet()
+                val userHiddenSet = cfg.userHiddenApps.toSet()
+                val needAppsReload = appsDirty ||
+                    lastLoadedHiddenPackages != hiddenSet ||
+                    lastLoadedUserHidden != userHiddenSet ||
+                    lastLoadedAppOrder != cfg.appOrder
 
-            val (installedAll, inputs, smartDevices) = withContext(Dispatchers.IO) {
-                val installed = if (needAppsReload) {
-                    appRepo.loadInstalledApps(hiddenSet, cfg.appOrder)
-                } else {
-                    null
+                val (installedAll, inputs, smartDevices) = withContext(Dispatchers.IO) {
+                    val installed = if (needAppsReload) {
+                        appRepo.loadInstalledApps(hiddenSet, cfg.appOrder)
+                    } else {
+                        null
+                    }
+                    val rawInputs = appRepo.loadTvInputs()
+                    val orderedInputs = rawInputs.sortedBy {
+                        when {
+                            it.type == TvInputInfo.TYPE_HDMI -> 0
+                            it.isLiveTvApp -> 1
+                            else -> 2
+                        }
+                    }
+                    val smart = smartDeviceMonitor.scanActiveDevices(
+                        profiles = cfg.hdmiProfiles,
+                        knownConsoles = cfg.knownConsoles,
+                        wakingConsoleIds = synchronized(wakingConsoleIds) { wakingConsoleIds.toSet() }
+                    )
+                    Triple(installed, orderedInputs, smart)
                 }
-                val rawInputs = appRepo.loadTvInputs()
-                val orderedInputs = rawInputs.sortedBy {
-                    when {
-                        it.type == TvInputInfo.TYPE_HDMI -> 0
-                        it.isLiveTvApp -> 1
-                        else -> 2
+                if (installedAll != null) {
+                    appsDirty = false
+                    lastLoadedHiddenPackages = hiddenSet
+                    lastLoadedUserHidden = userHiddenSet
+                    lastLoadedAppOrder = cfg.appOrder
+                    allLoadedApps = installedAll
+                    val (visibleApps, hiddenApps) = installedAll.partition { it.packageName !in userHiddenSet }
+                    appsAdapter.submit(visibleApps, emptyList(), hiddenCount = hiddenApps.size)
+                }
+                applySmartDevicesUi(smartDevices)
+                popoverInputsAdapter.submit(inputs)
+                // Immediately run zero-config LAN console discovery (Xbox UDP 5050 + PlayStation UDP 987/9302) in background
+                triggerSmartDevicesRefresh(withLan = true)
+
+                if (!readyAppsLaidOut) {
+                    // Wait until appsRecycler actually measures & draws its cards before releasing splash
+                    appsRecycler.doOnPreDraw {
+                        readyAppsLaidOut = true
+                        ColdStartTracker.processInstance.markAppsReady(SystemClock.elapsedRealtime())
+                        checkSplashReadiness()
                     }
                 }
-                val smart = smartDeviceMonitor.scanActiveDevices(
-                    profiles = cfg.hdmiProfiles,
-                    knownConsoles = cfg.knownConsoles,
-                    wakingConsoleIds = synchronized(wakingConsoleIds) { wakingConsoleIds.toSet() }
-                )
-                Triple(installed, orderedInputs, smart)
-            }
-            if (installedAll != null) {
-                appsDirty = false
-                lastLoadedHiddenPackages = hiddenSet
-                lastLoadedUserHidden = userHiddenSet
-                lastLoadedAppOrder = cfg.appOrder
-                allLoadedApps = installedAll
-                val (visibleApps, hiddenApps) = installedAll.partition { it.packageName !in userHiddenSet }
-                appsAdapter.submit(visibleApps, emptyList(), hiddenCount = hiddenApps.size)
-            }
-            applySmartDevicesUi(smartDevices)
-            popoverInputsAdapter.submit(inputs)
-            // Immediately run zero-config LAN console discovery (Xbox UDP 5050 + PlayStation UDP 987/9302) in background
-            triggerSmartDevicesRefresh(withLan = true)
 
-            if (!readyAppsLaidOut) {
-                // Wait until appsRecycler actually measures & draws its cards before releasing splash
-                appsRecycler.doOnPreDraw {
-                    readyAppsLaidOut = true
-                    ColdStartTracker.processInstance.markAppsReady(SystemClock.elapsedRealtime())
-                    checkSplashReadiness()
-                }
-            }
-
-            if (!splashActive && (!initialFocusAssigned || currentFocus == null)) {
-                focusFirstAppWhenReady()
-            } else if (!splashActive && !isHubPageActive && !hasAnyPopoverVisible()) {
-                appsRecycler.post {
-                    if (!splashActive && !isHubPageActive && !hasAnyPopoverVisible() && currentFocus == null) {
-                        focusFirstAppWhenReady()
+                if (!splashActive && (!initialFocusAssigned || currentFocus == null)) {
+                    focusFirstAppWhenReady()
+                } else if (!splashActive && !isHubPageActive && !hasAnyPopoverVisible()) {
+                    appsRecycler.post {
+                        if (!splashActive && !isHubPageActive && !hasAnyPopoverVisible() && currentFocus == null) {
+                            focusFirstAppWhenReady()
+                        }
                     }
                 }
             }
 
+            // Weather loads in parallel and is non-blocking for splash dismissal (still measured for cold_start telemetry)
             launch {
                 withTimeoutOrNull(2800L) { loadWeather(cfg) }
                 readyWeather = true
                 ColdStartTracker.processInstance.markWeatherReady(SystemClock.elapsedRealtime())
-                checkSplashReadiness()
             }
 
             val watchVer = WatchProgressDatabase.dataVersion.get()
@@ -2778,7 +2794,7 @@ class MainActivity : WiHubBaseActivity() {
         }
     }
 
-    private suspend fun loadWallpaperIfNeeded(cfg: WiHubConfig) {
+    private suspend fun loadWallpaperIfNeeded(cfg: WiHubConfig, deferAcrylicBlur: Boolean = false) {
         val pair = withContext(Dispatchers.IO) {
             val customExists = cfg.wallpaperId == "custom" && configStore.customWallpaperFile.exists()
             val customStamp = if (customExists) configStore.customWallpaperFile.lastModified() else 0L
@@ -2814,8 +2830,15 @@ class MainActivity : WiHubBaseActivity() {
                 }
             }.getOrNull() ?: return@withContext null
 
-            val acrylic = AcrylicBackdrop.cachedAcrylicBitmap?.takeIf { !it.isRecycled && key == loadedWallpaperKey }
-                ?: AcrylicBackdrop.createAcrylicBitmap(raw)
+            val cachedAcrylic = AcrylicBackdrop.cachedAcrylicBitmap?.takeIf { !it.isRecycled && key == loadedWallpaperKey }
+            val acrylic = if (cachedAcrylic != null) {
+                cachedAcrylic
+            } else if (deferAcrylicBlur) {
+                // Defer CPU-intensive 3-pass acrylic blur until after cold-start splash exits (1 GB RAM optimization)
+                null
+            } else {
+                AcrylicBackdrop.createAcrylicBitmap(raw)
+            }
             Triple(key, raw, acrylic)
         }
 
@@ -2843,8 +2866,40 @@ class MainActivity : WiHubBaseActivity() {
                     wallpaperView.post { refreshLivePopoverBlur() }
                 }
             }
-            acrylicBlurWallpaperView.setImageBitmap(acrylicBmp)
+            if (acrylicBmp != null) {
+                acrylicBlurWallpaperView.setImageBitmap(acrylicBmp)
+                pendingAcrylicSourceBitmap = null
+                pendingAcrylicSourceKey = null
+            } else {
+                pendingAcrylicSourceBitmap = rawBmp
+                pendingAcrylicSourceKey = key
+                if (!splashActive) {
+                    scheduleDeferredAcrylicBlur()
+                }
+            }
             loadedWallpaperKey = key
+        }
+    }
+
+    private fun scheduleDeferredAcrylicBlur(delayMs: Long = 450L) {
+        val src = pendingAcrylicSourceBitmap ?: return
+        val key = pendingAcrylicSourceKey ?: return
+        if (src.isRecycled) {
+            pendingAcrylicSourceBitmap = null
+            return
+        }
+        deferredAcrylicBlurJob?.cancel()
+        deferredAcrylicBlurJob = uiScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            if (isFinishing || isDestroyed || loadedWallpaperKey != key || src.isRecycled) return@launch
+            val blurred = withContext(Dispatchers.Default) {
+                runCatching { AcrylicBackdrop.createAcrylicBitmap(src) }.getOrNull()
+            }
+            if (blurred != null && !isFinishing && !isDestroyed && loadedWallpaperKey == key) {
+                acrylicBlurWallpaperView.setImageBitmap(blurred)
+                pendingAcrylicSourceBitmap = null
+                pendingAcrylicSourceKey = null
+            }
         }
     }
 
@@ -3053,7 +3108,7 @@ class MainActivity : WiHubBaseActivity() {
     }
 
     private fun areAllHomeResourcesReady(): Boolean =
-        readyWallpaper && readyAppsLaidOut && readyContinue && readyWeather && readyCatalog
+        readyWallpaper && readyAppsLaidOut && readyContinue && readyCatalog
 
     private fun checkSplashReadiness() {
         if (splashActive && splashMinCycleDone && areAllHomeResourcesReady()) {
@@ -3117,6 +3172,7 @@ class MainActivity : WiHubBaseActivity() {
                 homeScroll.scrollTo(0, 0)
                 focusFirstAppWhenReady()
                 updateScrollHintAnimationState(restartPulse = true)
+                scheduleDeferredAcrylicBlur(delayMs = 350L)
                 launchOnboardingIfNeeded()
             }
             .start()

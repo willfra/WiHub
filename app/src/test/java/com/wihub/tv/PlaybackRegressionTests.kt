@@ -56,8 +56,9 @@ class PlaybackRegressionTests {
         assertNotSame(NetworkModule.catalogClient.dispatcher, NetworkModule.playbackClient.dispatcher)
         assertTrue(NetworkModule.playbackClient.cookieJar !== CookieJar.NO_COOKIES)
         assertEquals(NetworkModule.playbackClient.cookieJar, NetworkModule.probeClient.cookieJar)
-        assertEquals(6_000, NetworkModule.probeClient.readTimeoutMillis)
-        assertEquals(5_000, NetworkModule.probeClient.connectTimeoutMillis)
+        assertEquals(2_500, NetworkModule.probeClient.readTimeoutMillis)
+        assertEquals(2_500, NetworkModule.probeClient.connectTimeoutMillis)
+        assertEquals(2_500, NetworkModule.probeClient.callTimeoutMillis)
     }
 
     @Test

@@ -41,6 +41,11 @@ class PlaybackSessionMetrics(
     var completed: Boolean = false
     var lastErrorCode: String? = null
     var decoderError: Boolean = false
+    var lastVideoMimeType: String = ""
+    var lastVideoCodecs: String = ""
+    var lastVideoWidth: Int = 0
+    var lastVideoHeight: Int = 0
+    var lastAudioMimeType: String = ""
 
     private var resolveStartMs: Long = 0L
     private var sourceResolveMs: Int? = null
@@ -192,7 +197,16 @@ class PlaybackSessionMetrics(
         }
     }
 
-    fun onVideoFormatChanged(width: Int, height: Int) {
+    fun onVideoFormatChanged(
+        width: Int,
+        height: Int,
+        mimeType: String? = null,
+        codecs: String? = null
+    ) {
+        if (!mimeType.isNullOrBlank()) lastVideoMimeType = mimeType.take(64)
+        if (!codecs.isNullOrBlank()) lastVideoCodecs = codecs.take(64)
+        if (width > 0) lastVideoWidth = width
+        if (height > 0) lastVideoHeight = height
         if (height <= 0 && width <= 0) return
         videoResolution = when {
             height >= 2000 || width >= 3600 -> "4K"
@@ -200,6 +214,28 @@ class PlaybackSessionMetrics(
             height >= 680 || width >= 1200 -> "720p"
             height > 0 -> "${height}p"
             else -> ""
+        }
+    }
+
+    fun onAudioFormatChanged(mimeType: String?) {
+        if (!mimeType.isNullOrBlank()) {
+            lastAudioMimeType = mimeType.take(64)
+        }
+    }
+
+    fun buildDecoderFailurePayload(errorCode: String, rawMirrorHost: String): JSONObject {
+        val safeHost = TelemetryReporter.sanitizeHost(rawMirrorHost, isUserCustom = isUserCustomHost)
+        return JSONObject().apply {
+            put("errorCode", errorCode.take(80))
+            put("mimeType", lastVideoMimeType.ifBlank { "unknown" })
+            if (lastVideoCodecs.isNotBlank()) put("codecs", lastVideoCodecs)
+            if (lastVideoWidth > 0) put("width", lastVideoWidth)
+            if (lastVideoHeight > 0) put("height", lastVideoHeight)
+            if (lastAudioMimeType.isNotBlank()) put("audioMimeType", lastAudioMimeType)
+            put("mirrorHost", safeHost.ifBlank { sourceHost })
+            put("isLowRam", isLowRam)
+            put("contentId", contentId.take(120))
+            put("title", title.take(200))
         }
     }
 
@@ -295,6 +331,53 @@ class PlaybackSessionMetrics(
                 else -> MimeTypes.APPLICATION_SUBRIP
             }
         }
+
+        /**
+         * Builds a sanitized, non-empty list of add-ons / mirror keys attempted before all sources failed,
+         * collapsing private/user-configured addon URLs strictly to `"custom_host"` and normalizing spaces
+         * in display addon labels so [TelemetryReporter.sanitizeHost] preserves them.
+         */
+        fun buildSanitizedAddonsTried(
+            sourceManifestUrl: String,
+            addonNames: List<String>,
+            mirrorFallbackKeys: List<String> = emptyList()
+        ): List<String> {
+            val out = LinkedHashSet<String>()
+            val manifestClean = sourceManifestUrl.trim()
+            if (manifestClean.isNotEmpty()) {
+                val safeManifest = TelemetryReporter.sanitizeHost(
+                    manifestClean,
+                    isUserCustom = TelemetryReporter.isCustomAddonUrl(manifestClean)
+                )
+                if (safeManifest.isNotEmpty()) out.add(safeManifest)
+            }
+            addonNames.forEach { rawName ->
+                val trimmed = rawName.trim()
+                if (trimmed.isEmpty()) return@forEach
+                val safe = if (trimmed.startsWith("http://", ignoreCase = true) ||
+                    trimmed.startsWith("https://", ignoreCase = true)
+                ) {
+                    TelemetryReporter.sanitizeHost(
+                        trimmed,
+                        isUserCustom = TelemetryReporter.isCustomAddonUrl(trimmed)
+                    )
+                } else {
+                    val normalizedToken = trimmed.lowercase()
+                        .replace(Regex("""[^a-z0-9._-]+"""), "_")
+                        .trim('_')
+                        .take(80)
+                    TelemetryReporter.sanitizeHost(normalizedToken)
+                }
+                if (safe.isNotEmpty()) out.add(safe)
+            }
+            if (out.isEmpty()) {
+                mirrorFallbackKeys.forEach { rawKey ->
+                    val safe = TelemetryReporter.sanitizeHost(rawKey)
+                    if (safe.isNotEmpty()) out.add(safe)
+                }
+            }
+            return out.toList()
+        }
     }
 }
 
@@ -332,13 +415,33 @@ class PlaybackTelemetryTracker(
         format: Format,
         decoderReuseEvaluation: DecoderReuseEvaluation?
     ) {
-        metrics.onVideoFormatChanged(format.width, format.height)
+        metrics.onVideoFormatChanged(
+            width = format.width,
+            height = format.height,
+            mimeType = format.sampleMimeType ?: format.containerMimeType,
+            codecs = format.codecs
+        )
+    }
+
+    override fun onAudioInputFormatChanged(
+        eventTime: AnalyticsListener.EventTime,
+        format: Format,
+        decoderReuseEvaluation: DecoderReuseEvaluation?
+    ) {
+        metrics.onAudioFormatChanged(format.sampleMimeType ?: format.containerMimeType)
     }
 
     override fun onVideoSizeChanged(eventTime: AnalyticsListener.EventTime, videoSize: VideoSize) {
         if (videoSize.width > 0 && videoSize.height > 0) {
             metrics.onVideoFormatChanged(videoSize.width, videoSize.height)
         }
+    }
+
+    fun recordDecoderFailureDetail(errorCode: String, rawMirrorHost: String) {
+        TelemetryReporter.recordEvent(
+            "decoder_failure_detail",
+            metrics.buildDecoderFailurePayload(errorCode, rawMirrorHost)
+        )
     }
 
     fun flushOnce() {

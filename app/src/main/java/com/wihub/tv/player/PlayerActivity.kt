@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -127,6 +128,8 @@ class PlayerActivity : WiHubBaseActivity() {
     private var currentSourceRetriedRawUrl: Boolean = false
     private var currentSourceRetriedAsHls: Boolean = false
     private var activeVodEffectiveMimeType: String? = null
+    private var currentSourceAttemptStartMs: Long = 0L
+    private var lastFailureWasDecoderError: Boolean = false
     private var currentLiveRetriedAsHls: Boolean = false
     private var deviceCaps: CodecCapabilitiesSnapshot? = null
     private lateinit var configStore: WiHubConfigStore
@@ -276,6 +279,7 @@ class PlayerActivity : WiHubBaseActivity() {
                 kind = "iptv_channel",
                 rawTargetHost = curUrl,
                 ok = false,
+                latencyMs = LIVE_LOAD_TIMEOUT_MS.toInt(),
                 errorKind = "live_load_timeout",
                 isUserCustomHost = isCustom
             )
@@ -296,6 +300,7 @@ class PlayerActivity : WiHubBaseActivity() {
                         kind = "stream_mirror",
                         rawTargetHost = srvKey.ifEmpty { stalled.directHttpUrl.orEmpty() },
                         ok = false,
+                        latencyMs = STALL_WATCHDOG_TIMEOUT_MS.toInt(),
                         errorKind = "stall_timeout"
                     )
                 }
@@ -312,6 +317,7 @@ class PlayerActivity : WiHubBaseActivity() {
                 kind = "iptv_channel",
                 rawTargetHost = curUrl,
                 ok = false,
+                latencyMs = STALL_WATCHDOG_TIMEOUT_MS.toInt(),
                 errorKind = "stall_timeout",
                 isUserCustomHost = isCustom
             )
@@ -962,12 +968,13 @@ class PlayerActivity : WiHubBaseActivity() {
             else -> 48 * 1024 * 1024
         }
 
+        val bufPolicy = StreamProbeUtils.computeBufferPolicy(isTrailer = isTrailerMode, isLowRam = isLowRam)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isTrailerMode) 3_000 else 8_000,
-                if (isTrailerMode) 12_000 else 20_000,
-                1_500,
-                3_000
+                bufPolicy.minBufferMs,
+                bufPolicy.maxBufferMs,
+                bufPolicy.bufferForPlaybackMs,
+                bufPolicy.bufferForPlaybackAfterRebufferMs
             )
             .setTargetBufferBytes(targetBytes)
             .setBackBuffer(if (isTrailerMode) 0 else 5_000, false)
@@ -979,8 +986,9 @@ class PlayerActivity : WiHubBaseActivity() {
             isTrailer = isTrailerMode
         )
 
+        // Never force heavy software video decoding on 1 GB low-RAM TVs (avoids ANR/LMK).
         val renderersFactory = DefaultRenderersFactory(appCtx)
-            .setEnableDecoderFallback(true)
+            .setEnableDecoderFallback(!isLowRam)
 
         val trackSelector = DefaultTrackSelector(appCtx)
         val paramsBuilder = trackSelector.buildUponParameters()
@@ -1269,24 +1277,39 @@ class PlayerActivity : WiHubBaseActivity() {
 
                     captureCurrentPositionForResume()
                     val decoderErr = isDecoderError(error)
+                    val attemptElapsedMs = if (currentSourceAttemptStartMs > 0L) {
+                        (SystemClock.elapsedRealtime() - currentSourceAttemptStartMs).coerceIn(0L, 180_000L).toInt()
+                    } else null
+                    val failedStreamObj = vodStreams.getOrNull(currentVodStreamIndex)
+                    val failedSrvKey = failedStreamObj?.let {
+                        ResolvedStream.extractServerKey(it.title, it.directHttpUrl)
+                    }.orEmpty()
                     if (!decoderErr) {
-                        vodStreams.getOrNull(currentVodStreamIndex)?.let { failedStream ->
-                            val srvKey = ResolvedStream.extractServerKey(failedStream.title, failedStream.directHttpUrl)
-                            if (srvKey.isNotEmpty()) {
-                                SessionHolder.recordServerFailure(srvKey, hardConfirmed = false)
+                        lastFailureWasDecoderError = false
+                        if (failedStreamObj != null) {
+                            if (failedSrvKey.isNotEmpty()) {
+                                SessionHolder.recordServerFailure(failedSrvKey, hardConfirmed = false)
                             }
                             if (!isTrailerMode) {
                                 TelemetryReporter.recordSourceHealth(
                                     kind = "stream_mirror",
-                                    rawTargetHost = srvKey.ifEmpty { failedStream.directHttpUrl.orEmpty() },
+                                    rawTargetHost = failedSrvKey.ifEmpty { failedStreamObj.directHttpUrl.orEmpty() },
                                     ok = false,
+                                    latencyMs = attemptElapsedMs,
                                     errorKind = error.errorCodeName
                                 )
                             }
                         }
                     } else {
+                        lastFailureWasDecoderError = true
                         Log.e(TAG, "Erro fatal de decoder (${error.errorCodeName}); recriando ExoPlayer", error)
                         playbackTracker?.metrics?.decoderError = true
+                        if (!isTrailerMode) {
+                            playbackTracker?.recordDecoderFailureDetail(
+                                errorCode = error.errorCodeName,
+                                rawMirrorHost = failedSrvKey.ifEmpty { currentVodActiveUrl }
+                            )
+                        }
                         releasePlayer()
                         initPlayer()
                     }
@@ -1360,7 +1383,7 @@ class PlayerActivity : WiHubBaseActivity() {
         var cause: Throwable? = error.cause
         while (cause != null) {
             if (cause is HttpDataSource.InvalidResponseCodeException &&
-                cause.responseCode in setOf(401, 403, 404, 410)
+                StreamProbeUtils.shouldFallbackFromRedirectUrl(cause.responseCode)
             ) {
                 return true
             }
@@ -1648,7 +1671,7 @@ class PlayerActivity : WiHubBaseActivity() {
             val reqBuilder = Request.Builder()
                 .url(rawUrl)
                 .header("Accept", "*/*")
-                .header("Range", "bytes=0-511")
+                .header("Range", StreamProbeUtils.PROBE_RANGE_HEADER)
             val hasCustomUa = extraHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
             if (!hasCustomUa) {
                 reqBuilder.header("User-Agent", STREAM_USER_AGENT)
@@ -1669,7 +1692,7 @@ class PlayerActivity : WiHubBaseActivity() {
                         mimeType = StreamProbeUtils.detectMimeType(finalUrl, ct, "")
                     )
                 }
-                if (code >= 400) {
+                if (!StreamProbeUtils.isAcceptedProbeStatus(code)) {
                     Log.w(TAG, "Probe HTTP $code para ${safeHostPath(rawUrl)}; tentando direto no ExoPlayer")
                     return@use ProbedStream(
                         playUrl = rawUrl,
@@ -1790,6 +1813,8 @@ class PlayerActivity : WiHubBaseActivity() {
         currentSourceRetriedRawUrl = false
         currentSourceRetriedAsHls = false
         activeVodEffectiveMimeType = null
+        currentSourceAttemptStartMs = SystemClock.elapsedRealtime()
+        lastFailureWasDecoderError = false
 
         val qualityLabel = if (isTrailerMode) {
             if (vodRequest?.isDubbedTrailer == true) "TRAILER DUBLADO" else "TRAILER OFICIAL"
@@ -1810,6 +1835,7 @@ class PlayerActivity : WiHubBaseActivity() {
         val trailerModeNow = isTrailerMode
         streamResolveJob?.cancel()
         streamResolveJob = uiScope.launch {
+            val probeStartedElapsed = SystemClock.elapsedRealtime()
             val probed = if (trailerModeNow) {
                 ProbedStream(playUrl = url, mimeType = StreamProbeUtils.detectMimeType(url, "", ""))
             } else {
@@ -1818,6 +1844,7 @@ class PlayerActivity : WiHubBaseActivity() {
                     playbackTracker?.metrics?.markProbeEnd()
                 }
             }
+            val probeElapsedMs = (SystemClock.elapsedRealtime() - probeStartedElapsed).coerceIn(0L, 60_000L).toInt()
             if (!transitionGuard.isCurrentSession(sessionToken) || expectedIdx != currentVodStreamIndex) {
                 return@launch
             }
@@ -1831,6 +1858,7 @@ class PlayerActivity : WiHubBaseActivity() {
                         kind = "stream_mirror",
                         rawTargetHost = srvKey.ifEmpty { url },
                         ok = false,
+                        latencyMs = probeElapsedMs,
                         errorKind = if (probed.hardMirrorFailure) "non_media" else "probe_rejected"
                     )
                 }
@@ -1903,18 +1931,31 @@ class PlayerActivity : WiHubBaseActivity() {
         stopLogoPulse()
         val req = vodRequest
         if (req != null && !req.isTrailer) {
+            val addonsTried = PlaybackSessionMetrics.buildSanitizedAddonsTried(
+                sourceManifestUrl = req.sourceManifestUrl,
+                addonNames = vodStreams.map { it.addonName },
+                mirrorFallbackKeys = vodStreams.map { ResolvedStream.extractServerKey(it.title, it.directHttpUrl) }
+            )
             TelemetryReporter.recordMissingSource(
                 contentId = req.contentId,
                 title = req.title,
                 mediaType = req.mediaType,
                 reason = if (vodStreams.isEmpty()) MissingSourceReason.ZERO_SOURCES.wireValue
                 else MissingSourceReason.ALL_SOURCES_FAILED.wireValue,
+                addonsTried = addonsTried,
                 sourcesCount = vodStreams.size
             )
             flushPlaybackTracker()
         }
-        loadingStatusLog.text = "Todas as ${vodStreams.size} fontes falharam."
-        errorDetail.text = "Nenhuma das ${vodStreams.size} fontes disponíveis para ${vodRequest?.title.orEmpty()} respondeu agora."
+        val titleSafe = vodRequest?.title.orEmpty()
+        if (lastFailureWasDecoderError && vodStreams.isNotEmpty()) {
+            loadingStatusLog.text = "Formato de vídeo incompatível com esta TV."
+            errorDetail.text =
+                "O vídeo de $titleSafe usa um formato/codec não suportado pelo decodificador desta TV. Tente outra fonte ou qualidade menor."
+        } else {
+            loadingStatusLog.text = "Todas as ${vodStreams.size} fontes falharam."
+            errorDetail.text = "Nenhuma das ${vodStreams.size} fontes disponíveis para $titleSafe respondeu agora."
+        }
         showPlayerModalWithBlur(errorOverlay, R.id.errorModalCard, btnRetryStream)
     }
 
@@ -2173,10 +2214,14 @@ class PlayerActivity : WiHubBaseActivity() {
             val srvKey = ResolvedStream.extractServerKey(active.title, active.directHttpUrl)
             if (srvKey.isNotEmpty()) SessionHolder.clearServerFailure(srvKey)
             if (!isTrailerMode) {
+                val mirrorLatencyMs = if (currentSourceAttemptStartMs > 0L) {
+                    (SystemClock.elapsedRealtime() - currentSourceAttemptStartMs).coerceIn(0L, 180_000L).toInt()
+                } else playbackTracker?.metrics?.ttffMs
                 TelemetryReporter.recordSourceHealth(
                     kind = "stream_mirror",
                     rawTargetHost = srvKey.ifEmpty { active.directHttpUrl.orEmpty() },
-                    ok = true
+                    ok = true,
+                    latencyMs = mirrorLatencyMs
                 )
             }
         }
