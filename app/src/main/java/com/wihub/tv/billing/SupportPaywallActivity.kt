@@ -8,6 +8,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import com.wihub.tv.MainActivity
 import com.wihub.tv.R
+import com.wihub.tv.telemetry.TelemetryReporter
 import com.wihub.tv.ui.AcrylicBackdrop
 import com.wihub.tv.ui.RoundedOutline
 import com.wihub.tv.ui.WiHubBaseActivity
@@ -95,6 +96,15 @@ class SupportPaywallActivity : WiHubBaseActivity() {
         initialStateWasPaused = initial.state == AccessState.STREAMING_PAUSED
         initialStateWasGrace = initial.state == AccessState.GRACE_PERIOD
         renderSnapshot(initial)
+        TelemetryReporter.recordEvent(
+            "paywall_opened",
+            org.json.JSONObject().apply {
+                put("state", initial.state.name)
+                put("isOfflineExpired", initial.isOfflineExpired)
+                put("daysRemaining", initial.daysRemaining)
+                put("graceDaysRemaining", initial.graceDaysRemaining)
+            }
+        )
 
         btnVerifyNow.setOnClickListener { manualVerifyNow() }
         btnBackToLauncher.setOnClickListener { returnToLauncherPage1() }

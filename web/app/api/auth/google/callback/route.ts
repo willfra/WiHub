@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { createWebSession, findOrCreateUserByEmail } from "@/lib/auth";
 import { getAppBaseUrl } from "@/lib/db";
+import { recordOperationalEvent } from "@/lib/auditEvents";
 
 export async function GET(req: Request) {
   const baseUrl = getAppBaseUrl();
@@ -17,6 +18,13 @@ export async function GET(req: Request) {
   try {
     const parsed = storedRaw ? (JSON.parse(storedRaw) as { state?: string; next?: string }) : null;
     if (!code || !state || !parsed || parsed.state !== state) {
+      void recordOperationalEvent({
+        category: "auth_google_oauth",
+        severity: "warn",
+        code: "oauth_state",
+        message: "State mismatch or missing code in Google OAuth callback",
+        metadata: { hasCode: Boolean(code), hasState: Boolean(state), hasCookie: Boolean(storedRaw) },
+      });
       return NextResponse.redirect(`${baseUrl}/entrar?error=oauth_state`);
     }
     if (parsed.next && parsed.next.startsWith("/") && !parsed.next.startsWith("//")) {
@@ -38,8 +46,15 @@ export async function GET(req: Request) {
         grant_type: "authorization_code",
       }),
     });
-    const tokenJson = (await tokenRes.json()) as { access_token?: string };
+    const tokenJson = (await tokenRes.json()) as { access_token?: string; error?: string };
     if (!tokenRes.ok || !tokenJson.access_token) {
+      void recordOperationalEvent({
+        category: "auth_google_oauth",
+        severity: "error",
+        code: "oauth_token",
+        message: `Google token exchange failed (${tokenRes.status})`,
+        metadata: { status: tokenRes.status, oauthError: tokenJson.error ?? null },
+      });
       return NextResponse.redirect(`${baseUrl}/entrar?error=oauth_token`);
     }
 
@@ -48,6 +63,13 @@ export async function GET(req: Request) {
     });
     const profile = (await profileRes.json()) as { sub?: string; email?: string; name?: string };
     if (!profile.email) {
+      void recordOperationalEvent({
+        category: "auth_google_oauth",
+        severity: "error",
+        code: "oauth_email",
+        message: `Google userinfo missing email (${profileRes.status})`,
+        metadata: { status: profileRes.status },
+      });
       return NextResponse.redirect(`${baseUrl}/entrar?error=oauth_email`);
     }
 
@@ -56,6 +78,12 @@ export async function GET(req: Request) {
     return NextResponse.redirect(`${baseUrl}${nextPath}`);
   } catch (err) {
     console.error("[google/callback]", err);
+    void recordOperationalEvent({
+      category: "auth_google_oauth",
+      severity: "error",
+      code: "oauth_failed",
+      message: err instanceof Error ? err.message : "Unknown Google OAuth exception",
+    });
     return NextResponse.redirect(`${baseUrl}/entrar?error=oauth_failed`);
   }
 }

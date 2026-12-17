@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.LocationManager
 import androidx.core.content.ContextCompat
+import com.wihub.tv.telemetry.EventThrottleGuard
+import com.wihub.tv.telemetry.TelemetryReporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -84,7 +86,10 @@ class WeatherRepository(private val context: Context) {
             try {
                 val req = Request.Builder().url(url).header("User-Agent", "WiHub/0.1").build()
                 with(com.wihub.tv.network.NetworkModule) { weatherClient.awaitCall(req) }.use { resp ->
-                    if (!resp.isSuccessful) return@withContext null
+                    if (!resp.isSuccessful) {
+                        reportWeatherErrorThrottled("open-meteo.com", statusCode = resp.code, errorClass = "http_${resp.code}")
+                        return@withContext null
+                    }
                     val body = resp.body?.string() ?: return@withContext null
                     val current = JSONObject(body).getJSONObject("current")
                     val temp = current.getDouble("temperature_2m").roundToInt()
@@ -109,7 +114,8 @@ class WeatherRepository(private val context: Context) {
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                reportWeatherErrorThrottled("open-meteo.com", statusCode = null, errorClass = t.javaClass.simpleName)
                 null
             }
         }
@@ -193,9 +199,15 @@ class WeatherRepository(private val context: Context) {
                 .header("User-Agent", "WiHub/1.12")
                 .build()
             with(com.wihub.tv.network.NetworkModule) { weatherClient.awaitCall(req) }.use { resp ->
-                if (!resp.isSuccessful) return@withContext null
+                if (!resp.isSuccessful) {
+                    reportWeatherErrorThrottled("ipwho.is", statusCode = resp.code, errorClass = "http_${resp.code}")
+                    return@withContext null
+                }
                 val obj = JSONObject(resp.body?.string() ?: return@withContext null)
-                if (!obj.optBoolean("success", true)) return@withContext null
+                if (!obj.optBoolean("success", true)) {
+                    reportWeatherErrorThrottled("ipwho.is", statusCode = resp.code, errorClass = "api_success_false")
+                    return@withContext null
+                }
                 val city = obj.optString("city").trim()
                 val region = obj.optString("region_code").trim()
                 val lat = obj.optDouble("latitude", Double.NaN)
@@ -206,8 +218,25 @@ class WeatherRepository(private val context: Context) {
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            reportWeatherErrorThrottled("ipwho.is", statusCode = null, errorClass = t.javaClass.simpleName)
             null
         }
+    }
+
+    private fun reportWeatherErrorThrottled(provider: String, statusCode: Int?, errorClass: String) {
+        if (!weatherErrorThrottle.tryAcquire(provider)) return
+        TelemetryReporter.recordEvent(
+            "weather_error",
+            JSONObject().apply {
+                put("provider", provider.take(48))
+                if (statusCode != null) put("statusCode", statusCode)
+                put("errorClass", errorClass.take(64))
+            }
+        )
+    }
+
+    companion object {
+        private val weatherErrorThrottle = EventThrottleGuard(15L * 60L * 1000L)
     }
 }

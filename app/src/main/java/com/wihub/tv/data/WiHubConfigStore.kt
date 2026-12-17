@@ -27,6 +27,66 @@ data class KnownLanConsole(
     val lastSeenAt: Long = 0L
 )
 
+data class RemoteRules(
+    val version: Int = 1,
+    val demotedStreamHosts: List<String> = emptyList(),
+    val blockedStreamHosts: List<String> = emptyList(),
+    val deadIptvHosts: List<String> = listOf("otteravision.com"),
+    val updatedAt: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("version", version)
+        put("demotedStreamHosts", JSONArray(demotedStreamHosts))
+        put("blockedStreamHosts", JSONArray(blockedStreamHosts))
+        put("deadIptvHosts", JSONArray(deadIptvHosts))
+        put("updatedAt", updatedAt)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): RemoteRules {
+            if (obj == null) return RemoteRules()
+            fun readList(key: String, fallback: List<String> = emptyList()): List<String> {
+                val arr = obj.optJSONArray(key) ?: return fallback
+                val out = LinkedHashSet<String>()
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim().lowercase()
+                    if (v.isNotEmpty() && v != "custom_host") out.add(v)
+                }
+                return out.toList()
+            }
+            return RemoteRules(
+                version = obj.optInt("version", 1).coerceAtLeast(1),
+                demotedStreamHosts = readList("demotedStreamHosts"),
+                blockedStreamHosts = readList("blockedStreamHosts"),
+                deadIptvHosts = readList("deadIptvHosts", listOf("otteravision.com")),
+                updatedAt = obj.optString("updatedAt", "").trim().takeUnless { it == "null" }.orEmpty()
+            )
+        }
+    }
+}
+
+/**
+ * Process-wide in-memory mirror of the disk-persisted [RemoteRules], initialized at app boot
+ * before the first `/api/tv/config` sync and refreshed whenever cloud sync delivers updates.
+ */
+object RemoteRulesHolder {
+    @Volatile
+    private var current: RemoteRules = RemoteRules()
+
+    fun get(): RemoteRules = current
+
+    fun update(rules: RemoteRules) {
+        current = rules
+    }
+
+    fun loadFromStore(context: Context) {
+        val cfg = runCatching { WiHubConfigStore(context.applicationContext).load() }.getOrNull()
+        if (cfg != null) {
+            current = cfg.remoteRules
+        }
+    }
+}
+
 data class WiHubConfig(
     val cityName: String = "São Paulo",
     val latitude: Double = -23.5505,
@@ -42,6 +102,8 @@ data class WiHubConfig(
     val addons: List<AddonConfig> = DEFAULT_ADDONS,
     val hdmiProfiles: List<HdmiPortProfile> = DEFAULT_HDMI_PROFILES,
     val knownConsoles: List<KnownLanConsole> = emptyList(),
+    val diagnosticsEnabled: Boolean = true,
+    val remoteRules: RemoteRules = RemoteRules(),
     val fenixMigrated: Boolean = true,
     val sourcesMigrationVersion: Int = CURRENT_SOURCES_VERSION
 ) {
@@ -57,6 +119,8 @@ data class WiHubConfig(
         obj.put("hiddenPackages", JSONArray(hiddenPackages))
         obj.put("userHiddenApps", JSONArray(userHiddenApps))
         obj.put("appOrder", JSONArray(appOrder))
+        obj.put("diagnosticsEnabled", diagnosticsEnabled)
+        obj.put("remoteRules", remoteRules.toJson())
         obj.put("fenixMigrated", fenixMigrated)
         obj.put("sourcesMigrationVersion", sourcesMigrationVersion)
 
@@ -350,6 +414,8 @@ data class WiHubConfig(
                 addons = resolvedAddons,
                 hdmiProfiles = if (obj.has("hdmiProfiles")) hdmiProfiles else DEFAULT_HDMI_PROFILES,
                 knownConsoles = knownConsoles,
+                diagnosticsEnabled = obj.optBoolean("diagnosticsEnabled", true),
+                remoteRules = RemoteRules.fromJson(obj.optJSONObject("remoteRules")),
                 fenixMigrated = true,
                 sourcesMigrationVersion = CURRENT_SOURCES_VERSION
             )
@@ -472,9 +538,13 @@ class WiHubConfigStore(private val context: Context) {
     @Synchronized
     fun save(config: WiHubConfig) {
         UiScalePreferences.setPercent(context, config.uiScalePercent)
+        RemoteRulesHolder.update(config.remoteRules)
         val tmp = File(context.filesDir, "wihub_config.tmp")
         tmp.writeText(config.toJson().toString(2), Charsets.UTF_8)
-        tmp.renameTo(configFile)
+        if (!tmp.renameTo(configFile)) {
+            configFile.writeText(config.toJson().toString(2), Charsets.UTF_8)
+            tmp.delete()
+        }
     }
 
     @Synchronized

@@ -8,6 +8,9 @@ import com.wihub.tv.billing.RemoteDeviceWallpaperMeta
 import com.wihub.tv.billing.WiHubAccountClient
 import com.wihub.tv.catalog.CatalogCacheManager
 import com.wihub.tv.iptv.IptvRepository
+import com.wihub.tv.telemetry.EventThrottleGuard
+import com.wihub.tv.telemetry.TelemetryReporter
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,6 +50,10 @@ object CloudSyncManager {
 
     private const val AUTO_SYNC_THROTTLE_MS = 45_000L
     private const val MEDIA_PUSH_DEBOUNCE_MS = 1_500L
+    private const val RECURRENT_FAILURE_THRESHOLD = 2
+
+    private val syncErrorThrottle = EventThrottleGuard(15L * 60L * 1000L)
+    private val consecutiveSyncFailures = AtomicInteger(0)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
@@ -149,6 +156,27 @@ object CloudSyncManager {
         }
     }
 
+    /**
+     * Propagates only the boolean diagnostics opt-in/opt-out flag to `devices.diagnostics_enabled`
+     * via `PUT /api/tv/config` (zero telemetry payload) so `/admin` opt_out_count stays accurate.
+     */
+    fun pushDiagnosticsEnabledAsync(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext
+        val store = AccountSessionStore(appCtx)
+        if (!store.hasCredentials()) return
+
+        scope.launch {
+            val res = WiHubAccountClient.pushRemoteConfig(
+                baseUrl = store.getApiBaseUrl(),
+                deviceToken = store.deviceToken,
+                diagnosticsEnabled = enabled
+            )
+            if (res?.revoked == true) {
+                BillingManager.signOut(appCtx)
+            }
+        }
+    }
+
     suspend fun syncAll(context: Context, force: Boolean = false): Boolean {
         val appCtx = context.applicationContext
         val store = AccountSessionStore(appCtx)
@@ -165,21 +193,47 @@ object CloudSyncManager {
             var ok = false
             try {
                 val cfgOk = syncConfigAndWallpaper(appCtx, store)
-                val mediaOk = syncMediaOnly(appCtx)
+                val mediaOk = syncMediaOnly(appCtx, fromSyncAll = true)
                 ok = cfgOk || mediaOk
                 val doneAt = System.currentTimeMillis()
+                if (ok) {
+                    consecutiveSyncFailures.set(0)
+                } else {
+                    reportSyncFailureIfRecurrent(
+                        stage = if (!cfgOk && !mediaOk) "sync_all" else if (!cfgOk) "config" else "media",
+                        errorClass = "network_or_http"
+                    )
+                }
                 _status.value = SyncStatusSnapshot(
                     syncing = false,
                     lastSyncMs = if (ok) doneAt else _status.value.lastSyncMs,
                     lastError = if (ok) null else "Sem conexão com a nuvem"
                 )
             } catch (t: Throwable) {
+                reportSyncFailureIfRecurrent(
+                    stage = "sync_all",
+                    errorClass = t.javaClass.simpleName
+                )
                 _status.value = _status.value.copy(
                     syncing = false,
                     lastError = t.message ?: "Falha ao sincronizar"
                 )
             }
             ok
+        }
+    }
+
+    private fun reportSyncFailureIfRecurrent(stage: String, errorClass: String) {
+        val count = consecutiveSyncFailures.incrementAndGet()
+        if (count >= RECURRENT_FAILURE_THRESHOLD && syncErrorThrottle.tryAcquire(stage)) {
+            TelemetryReporter.recordEvent(
+                "cloud_sync_error",
+                JSONObject().apply {
+                    put("stage", stage.take(32))
+                    put("consecutiveFailures", count)
+                    put("errorClass", errorClass.take(64))
+                }
+            )
         }
     }
 
@@ -229,12 +283,15 @@ object CloudSyncManager {
             local = localCfg,
             remote = resp.config,
             deviceWall = dw,
-            hasLocalCustomFile = hasLocalCustom
+            hasLocalCustomFile = hasLocalCustom,
+            remoteRules = resp.remoteRules
         )
 
         if (merged.changed || downloadedCustomNow) {
             configStore.save(merged.config)
             _configVersion.value = _configVersion.value + 1L
+        } else if (resp.remoteRules != null) {
+            RemoteRulesHolder.update(resp.remoteRules)
         }
 
         if (merged.playlistsChanged) {
@@ -248,7 +305,7 @@ object CloudSyncManager {
         return true
     }
 
-    suspend fun syncMediaOnly(context: Context): Boolean {
+    suspend fun syncMediaOnly(context: Context, fromSyncAll: Boolean = false): Boolean {
         val appCtx = context.applicationContext
         val store = AccountSessionStore(appCtx)
         if (!store.hasCredentials()) return false
@@ -265,7 +322,13 @@ object CloudSyncManager {
                 sinceMs = sinceMs,
                 watchProgress = dirtyWatch,
                 libraryItems = dirtyLib
-            ) ?: return@withLock false
+            )
+            if (resp == null) {
+                if (!fromSyncAll) {
+                    reportSyncFailureIfRecurrent(stage = "media", errorClass = "network_or_http")
+                }
+                return@withLock false
+            }
 
             if (resp.revoked) {
                 BillingManager.signOut(appCtx)
@@ -276,6 +339,7 @@ object CloudSyncManager {
                 db.clearDirtyFlags(dirtyWatch, dirtyLib)
                 db.mergeRemoteMediaDelta(resp.watchProgress, resp.libraryItems)
             }
+            consecutiveSyncFailures.set(0)
             if (resp.serverTimeMs > 0L) {
                 store.lastMediaSyncMs = resp.serverTimeMs
             } else {
@@ -294,7 +358,8 @@ object CloudSyncManager {
         local: WiHubConfig,
         remote: RemoteAccountConfig?,
         deviceWall: RemoteDeviceWallpaperMeta?,
-        hasLocalCustomFile: Boolean
+        hasLocalCustomFile: Boolean,
+        remoteRules: RemoteRules? = null
     ): CloudConfigMergeResult {
         var next = local
         var playlistsChanged = false
@@ -379,6 +444,10 @@ object CloudSyncManager {
         if (resolvedWallpaperId != null && resolvedWallpaperId != next.wallpaperId) {
             next = next.copy(wallpaperId = resolvedWallpaperId)
             wallpaperChanged = true
+        }
+
+        if (remoteRules != null && remoteRules != next.remoteRules) {
+            next = next.copy(remoteRules = remoteRules)
         }
 
         return CloudConfigMergeResult(

@@ -19,8 +19,17 @@ export async function POST(req: Request) {
     const appVersion = (body.appVersion ?? "").trim().slice(0, 24);
 
     const sql = getSql();
-    // Clean expired pairings lazily
-    await sql`DELETE FROM device_pairings WHERE expires_at < NOW() - INTERVAL '1 hour'`;
+    // Mark expired pairings as EXPIRED (preserving 60d funnel & trial-denial history)
+    // and purge only records older than 60 days.
+    await sql`
+      UPDATE device_pairings
+      SET status = 'EXPIRED', issued_device_token = NULL
+      WHERE status = 'PENDING' AND expires_at < NOW()
+    `;
+    void sql`
+      DELETE FROM device_pairings
+      WHERE created_at < NOW() - INTERVAL '60 days'
+    `.catch(() => {});
 
     const deviceCode = randomTokenHex(24);
     let userCode = generateUserPairingCode();

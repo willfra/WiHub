@@ -2,6 +2,7 @@ package com.wihub.tv.catalog
 
 import com.wihub.tv.network.NetworkModule
 import com.wihub.tv.network.NetworkModule.awaitCall
+import com.wihub.tv.telemetry.TelemetryReporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -138,6 +139,7 @@ object TrailerRepository {
         }
 
         val created = bgScope.async {
+            val startedMs = System.currentTimeMillis()
             val resolvedPair = resolveTrailerRace(
                 dubLookup = { withTimeoutOrNull(3_800L) { fetchDubbedPtBrTrailer(item, now) } },
                 imdbLookup = {
@@ -147,6 +149,35 @@ object TrailerRepository {
             )
             val resolvedImdbId = resolvedPair.first
             val chosen = resolvedPair.second
+            val elapsedMs = (System.currentTimeMillis() - startedMs).coerceIn(0L, 60_000L).toInt()
+
+            when {
+                chosen != null && chosen.isDubbedPtBr -> {
+                    TelemetryReporter.recordSourceHealth(
+                        kind = "trailer",
+                        rawTargetHost = "api.dailymotion.com",
+                        ok = true,
+                        latencyMs = elapsedMs
+                    )
+                }
+                chosen != null -> {
+                    TelemetryReporter.recordSourceHealth(
+                        kind = "trailer",
+                        rawTargetHost = "api.graphql.imdb.com",
+                        ok = true,
+                        latencyMs = elapsedMs
+                    )
+                }
+                else -> {
+                    TelemetryReporter.recordSourceHealth(
+                        kind = "trailer",
+                        rawTargetHost = "api.graphql.imdb.com",
+                        ok = false,
+                        latencyMs = elapsedMs,
+                        errorKind = "trailer_not_found"
+                    )
+                }
+            }
 
             synchronized(cacheLock) {
                 val entry = if (chosen != null) {

@@ -54,7 +54,9 @@ import com.wihub.tv.catalog.ResolvedStream
 import com.wihub.tv.catalog.ResolvedTrailer
 import com.wihub.tv.catalog.StreamAudioProfile
 import com.wihub.tv.catalog.AddonCatalogClient
+import com.wihub.tv.catalog.MissingSourceReason
 import com.wihub.tv.catalog.TrailerRepository
+import com.wihub.tv.data.RemoteRulesHolder
 import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WatchProgressItem
 import com.wihub.tv.data.WiHubConfigStore
@@ -62,6 +64,7 @@ import com.wihub.tv.iptv.IptvRepository
 import com.wihub.tv.iptv.LiveChannelWithNow
 import com.wihub.tv.network.NetworkModule
 import com.wihub.tv.network.NetworkModule.awaitCall
+import com.wihub.tv.telemetry.TelemetryReporter
 import com.wihub.tv.ui.AcrylicBackdrop
 import com.wihub.tv.ui.FocusAnimator
 import com.wihub.tv.ui.ImageUrlOptimizer
@@ -100,7 +103,8 @@ data class VodPlayRequest(
     val httpHeaders: Map<String, String> = emptyMap(),
     val isDubbedTrailer: Boolean = false,
     val streamsPreloaded: Boolean = false,
-    val sourceManifestUrl: String = ""
+    val sourceManifestUrl: String = "",
+    val originSurface: String = ""
 )
 
 @OptIn(UnstableApi::class)
@@ -199,6 +203,8 @@ class PlayerActivity : WiHubBaseActivity() {
 
     private var player: ExoPlayer? = null
     private var activePlayerListener: Player.Listener? = null
+    private var playbackTracker: PlaybackTelemetryTracker? = null
+    private var hasRevealedLiveChannel: Boolean = false
     private var isVodMode: Boolean = false
     private val isTrailerMode: Boolean
         get() = isVodMode && vodRequest?.isTrailer == true
@@ -260,6 +266,99 @@ class PlayerActivity : WiHubBaseActivity() {
         }
     }
 
+    private val liveLoadTimeoutRunnable = Runnable {
+        if (!isVodMode && !hasRevealedLiveChannel && errorOverlay.visibility != View.VISIBLE && playlist.isNotEmpty()) {
+            val ch = playlist.getOrNull(currentIndex)?.channel ?: return@Runnable
+            val urls = ch.allStreamUrls()
+            val curUrl = urls.getOrNull(currentLiveUrlIndex) ?: ch.streamUrl
+            val isCustom = TelemetryReporter.isCustomPlaylistUrl(ch.sourcePlaylistUrl)
+            TelemetryReporter.recordSourceHealth(
+                kind = "iptv_channel",
+                rawTargetHost = curUrl,
+                ok = false,
+                errorKind = "live_load_timeout",
+                isUserCustomHost = isCustom
+            )
+            advanceLiveBackupOrShowError("Tempo esgotado ao carregar ${ch.name}")
+        }
+    }
+
+    private val stallWatchdogRunnable = Runnable {
+        val exo = player ?: return@Runnable
+        if (exo.playbackState != Player.STATE_BUFFERING || !exo.playWhenReady) return@Runnable
+        if (isVodMode && hasRevealedVideo) {
+            playbackTracker?.metrics?.recordStallTimeout()
+            vodStreams.getOrNull(currentVodStreamIndex)?.let { stalled ->
+                val srvKey = ResolvedStream.extractServerKey(stalled.title, stalled.directHttpUrl)
+                if (srvKey.isNotEmpty()) SessionHolder.recordServerFailure(srvKey, hardConfirmed = false)
+                if (!isTrailerMode) {
+                    TelemetryReporter.recordSourceHealth(
+                        kind = "stream_mirror",
+                        rawTargetHost = srvKey.ifEmpty { stalled.directHttpUrl.orEmpty() },
+                        ok = false,
+                        errorKind = "stall_timeout"
+                    )
+                }
+            }
+            captureCurrentPositionForResume()
+            tryNextVodSource("Travamento prolongado na fonte ${currentVodStreamIndex + 1}")
+        } else if (!isVodMode && hasRevealedLiveChannel && playlist.isNotEmpty()) {
+            playbackTracker?.metrics?.recordStallTimeout()
+            val ch = playlist.getOrNull(currentIndex)?.channel ?: return@Runnable
+            val urls = ch.allStreamUrls()
+            val curUrl = urls.getOrNull(currentLiveUrlIndex) ?: ch.streamUrl
+            val isCustom = TelemetryReporter.isCustomPlaylistUrl(ch.sourcePlaylistUrl)
+            TelemetryReporter.recordSourceHealth(
+                kind = "iptv_channel",
+                rawTargetHost = curUrl,
+                ok = false,
+                errorKind = "stall_timeout",
+                isUserCustomHost = isCustom
+            )
+            advanceLiveBackupOrShowError("Travamento prolongado em ${ch.name}")
+        }
+    }
+
+    private fun armStallWatchdogIfNeeded() {
+        val exo = player ?: return
+        val revealed = if (isVodMode) hasRevealedVideo else hasRevealedLiveChannel
+        if (revealed && exo.playbackState == Player.STATE_BUFFERING && exo.playWhenReady) {
+            mainHandler.removeCallbacks(stallWatchdogRunnable)
+            mainHandler.postDelayed(stallWatchdogRunnable, STALL_WATCHDOG_TIMEOUT_MS)
+        } else {
+            mainHandler.removeCallbacks(stallWatchdogRunnable)
+        }
+    }
+
+    private fun cancelStallWatchdog() {
+        mainHandler.removeCallbacks(stallWatchdogRunnable)
+    }
+
+    private fun cancelLiveLoadTimeout() {
+        mainHandler.removeCallbacks(liveLoadTimeoutRunnable)
+    }
+
+    private fun startNewPlaybackTracker(metrics: PlaybackSessionMetrics) {
+        flushPlaybackTracker()
+        val tracker = PlaybackTelemetryTracker(metrics)
+        playbackTracker = tracker
+        player?.addAnalyticsListener(tracker)
+    }
+
+    private fun flushPlaybackTracker() {
+        val tracker = playbackTracker ?: return
+        val exo = player
+        if (exo != null) {
+            val dur = exo.duration
+            if (dur > 0L && dur != C.TIME_UNSET) {
+                tracker.metrics.durationMs = dur
+            }
+            exo.removeAnalyticsListener(tracker)
+        }
+        tracker.flushOnce()
+        playbackTracker = null
+    }
+
     private val vodProgressTicker = object : Runnable {
         override fun run() {
             if (isVodMode && hasRevealedVideo) {
@@ -303,6 +402,7 @@ class PlayerActivity : WiHubBaseActivity() {
             seriesEpisodes = req.seriesEpisodes
             currentEpisodeIndex = req.currentEpisodeIndex
             val explicitChoice = req.initialStreamIndex > 0 && req.streamUrl.isNotBlank()
+            val rules = RemoteRulesHolder.get()
             val directList = ResolvedStream.prioritizeStreams(
                 streams = req.candidateStreams,
                 preferredUrl = req.streamUrl.takeIf { explicitChoice },
@@ -310,7 +410,9 @@ class PlayerActivity : WiHubBaseActivity() {
                 failedServerKeys = SessionHolder.failedServersSnapshot(),
                 supports4k = caps.supports4kVideo,
                 supportsDts = caps.supportsDtsAudio,
-                supportsTrueHd = caps.supportsTrueHdAudio
+                supportsTrueHd = caps.supportsTrueHdAudio,
+                demotedStreamHosts = rules.demotedStreamHosts.toSet(),
+                blockedStreamHosts = rules.blockedStreamHosts.toSet()
             )
             vodStreams = directList
             currentVodStreamIndex = if (explicitChoice) {
@@ -347,6 +449,8 @@ class PlayerActivity : WiHubBaseActivity() {
     }
 
     override fun onPause() {
+        cancelStallWatchdog()
+        cancelLiveLoadTimeout()
         if (isVodMode && hasRevealedVideo) saveVodProgress()
         super.onPause()
     }
@@ -360,14 +464,18 @@ class PlayerActivity : WiHubBaseActivity() {
         creditsFetchJob = null
         subtitlesFetchJob?.cancel()
         subtitlesFetchJob = null
+        cancelStallWatchdog()
+        cancelLiveLoadTimeout()
         mainHandler.removeCallbacksAndMessages(null)
         stopLogoPulse()
         if (isVodMode && hasRevealedVideo) saveVodProgress()
+        flushPlaybackTracker()
         releasePlayer()
         super.onStop()
     }
 
     override fun onDestroy() {
+        flushPlaybackTracker()
         uiScope.cancel()
         if (isFinishing) {
             SessionHolder.handoffTrailerPlayer?.release()
@@ -897,6 +1005,7 @@ class PlayerActivity : WiHubBaseActivity() {
             .build()
 
         attachPlayerListener(exo)
+        playbackTracker?.let { exo.addAnalyticsListener(it) }
         player = exo
         playerView.player = exo
     }
@@ -906,14 +1015,25 @@ class PlayerActivity : WiHubBaseActivity() {
      * so fullscreen trailer opens on frame 0 with ZERO splash, ZERO reload, and ZERO buffering!
      */
     private fun adoptHandoffTrailerPlayer(handoff: ExoPlayer, req: VodPlayRequest) {
-        // Lift preview 480p/720p cap so fullscreen trailer can scale up to full HD
-        handoff.trackSelectionParameters = handoff.trackSelectionParameters.buildUpon()
-            .clearVideoSizeConstraints()
-            .setMaxVideoBitrate(Int.MAX_VALUE)
-            .build()
+        // Respect device hardware/RAM limits on low-RAM or non-4K TVs while lifting preview cap on 4K TVs
+        val caps = deviceCaps ?: DeviceCodecCapabilities.inspect(applicationContext).also { deviceCaps = it }
+        val paramsBuilder = handoff.trackSelectionParameters.buildUpon()
+        if (!caps.supports4kVideo || caps.isLowRam) {
+            val maxW = caps.maxVideoWidth.coerceIn(1280, 1920)
+            val maxH = caps.maxVideoHeight.coerceIn(720, 1088)
+            paramsBuilder
+                .setMaxVideoSize(maxW, maxH)
+                .setMaxVideoBitrate(if (caps.isLowRam) 12_000_000 else 16_000_000)
+        } else {
+            paramsBuilder
+                .clearVideoSizeConstraints()
+                .setMaxVideoBitrate(Int.MAX_VALUE)
+        }
+        handoff.trackSelectionParameters = paramsBuilder.build()
 
         player = handoff
         attachPlayerListener(handoff)
+        playbackTracker?.let { handoff.addAnalyticsListener(it) }
         playerView.player = handoff
 
         loadingSplashLayer.visibility = View.GONE
@@ -954,12 +1074,35 @@ class PlayerActivity : WiHubBaseActivity() {
                     transitionGuard.isCurrentSession(activePlaybackSessionToken)
                 ) {
                     revealVideoAfterLoad(activePlaybackSessionToken)
+                } else if (!isVodMode && !hasRevealedLiveChannel) {
+                    hasRevealedLiveChannel = true
+                    cancelLiveLoadTimeout()
+                    cancelStallWatchdog()
+                    playlist.getOrNull(currentIndex)?.channel?.let { ch ->
+                        val curUrl = ch.allStreamUrls().getOrNull(currentLiveUrlIndex) ?: ch.streamUrl
+                        TelemetryReporter.recordSourceHealth(
+                            kind = "iptv_channel",
+                            rawTargetHost = curUrl,
+                            ok = true,
+                            isUserCustomHost = TelemetryReporter.isCustomPlaylistUrl(ch.sourcePlaylistUrl)
+                        )
+                    }
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) {
+                    cancelStallWatchdog()
+                } else {
+                    armStallWatchdogIfNeeded()
                 }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
+                playbackTracker?.metrics?.onPlaybackStateChanged(state, exo.playWhenReady)
                 if (isVodMode) {
                     if (state == Player.STATE_READY) {
+                        cancelStallWatchdog()
                         if (!transitionGuard.isCurrentSession(activePlaybackSessionToken)) {
                             return
                         }
@@ -973,6 +1116,7 @@ class PlayerActivity : WiHubBaseActivity() {
                                 (dur == C.TIME_UNSET || dur <= 0L || target < dur - 2_000L)
                             if (canSeek) {
                                 justAppliedResumeSeek = true
+                                playbackTracker?.metrics?.markUserSeek()
                                 loadingStatusLog.text = "Retomando em ${formatDuration(target)}..."
                                 mainHandler.removeCallbacks(vodLoadTimeoutRunnable)
                                 mainHandler.postDelayed(vodLoadTimeoutRunnable, 20_000L)
@@ -982,7 +1126,7 @@ class PlayerActivity : WiHubBaseActivity() {
                         }
                         justAppliedResumeSeek = false
                         vodStreams.getOrNull(currentVodStreamIndex)?.let { active ->
-                            val srvKey = ResolvedStream.extractServerKey(active.title)
+                            val srvKey = ResolvedStream.extractServerKey(active.title, active.directHttpUrl)
                             if (srvKey.isNotEmpty()) SessionHolder.clearServerFailure(srvKey)
                         }
                         if (!hasRevealedVideo) {
@@ -993,7 +1137,9 @@ class PlayerActivity : WiHubBaseActivity() {
                         updateVodOsdProgress()
                     } else if (state == Player.STATE_BUFFERING) {
                         spinner.visibility = if (hasRevealedVideo) View.VISIBLE else View.GONE
+                        armStallWatchdogIfNeeded()
                     } else if (state == Player.STATE_ENDED) {
+                        cancelStallWatchdog()
                         spinner.visibility = View.GONE
                         if (isTrailerMode) {
                             showOsd(focusButtons = false)
@@ -1005,18 +1151,28 @@ class PlayerActivity : WiHubBaseActivity() {
                                 Log.d(TAG, "Ignorando STATE_ENDED durante transição/antes do reveal (token=${transitionGuard.sessionToken})")
                                 return
                             }
+                            playbackTracker?.metrics?.completed = true
                             saveVodProgress(forceCompleted = true)
                             if (getNextEpisode() != null) {
                                 playNextEpisode(fromEnded = true)
                             } else {
+                                flushPlaybackTracker()
                                 showUpNextRecommendations()
                             }
                         }
+                    } else {
+                        cancelStallWatchdog()
                     }
                 } else {
                     spinner.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
                     if (state == Player.STATE_READY) {
+                        cancelLiveLoadTimeout()
+                        cancelStallWatchdog()
                         errorOverlay.visibility = View.GONE
+                    } else if (state == Player.STATE_BUFFERING) {
+                        armStallWatchdogIfNeeded()
+                    } else {
+                        cancelStallWatchdog()
                     }
                 }
             }
@@ -1115,60 +1271,71 @@ class PlayerActivity : WiHubBaseActivity() {
                     val decoderErr = isDecoderError(error)
                     if (!decoderErr) {
                         vodStreams.getOrNull(currentVodStreamIndex)?.let { failedStream ->
-                            val srvKey = ResolvedStream.extractServerKey(failedStream.title)
+                            val srvKey = ResolvedStream.extractServerKey(failedStream.title, failedStream.directHttpUrl)
                             if (srvKey.isNotEmpty()) {
                                 SessionHolder.recordServerFailure(srvKey, hardConfirmed = false)
+                            }
+                            if (!isTrailerMode) {
+                                TelemetryReporter.recordSourceHealth(
+                                    kind = "stream_mirror",
+                                    rawTargetHost = srvKey.ifEmpty { failedStream.directHttpUrl.orEmpty() },
+                                    ok = false,
+                                    errorKind = error.errorCodeName
+                                )
                             }
                         }
                     } else {
                         Log.e(TAG, "Erro fatal de decoder (${error.errorCodeName}); recriando ExoPlayer", error)
+                        playbackTracker?.metrics?.decoderError = true
                         releasePlayer()
                         initPlayer()
                     }
                     tryNextVodSource(
                         "Erro na fonte ${currentVodStreamIndex + 1} (${error.errorCodeName})",
-                        skipIncompatible4k = decoderErr
+                        skipIncompatible4k = decoderErr,
+                        lastErrorCode = error.errorCodeName
                     )
                 } else {
+                    cancelLiveLoadTimeout()
+                    cancelStallWatchdog()
                     val ch = playlist[currentIndex].channel
                     val urls = ch.allStreamUrls()
                     val decoderErr = isDecoderError(error)
                     if (decoderErr) {
                         Log.e(TAG, "Live TV erro de decoder (${error.errorCodeName}); recriando ExoPlayer", error)
+                        playbackTracker?.metrics?.decoderError = true
                         releasePlayer()
                         initPlayer()
                     }
                     val activeLiveUrl = urls.getOrNull(currentLiveUrlIndex) ?: ch.streamUrl
+                    val isCustomLive = TelemetryReporter.isCustomPlaylistUrl(ch.sourcePlaylistUrl)
+                    TelemetryReporter.recordSourceHealth(
+                        kind = "iptv_channel",
+                        rawTargetHost = activeLiveUrl,
+                        ok = false,
+                        errorKind = error.errorCodeName,
+                        isUserCustomHost = isCustomLive
+                    )
                     if (isParsingContainerUnsupported(error) && !currentLiveRetriedAsHls && activeLiveUrl.isNotBlank()) {
                         currentLiveRetriedAsHls = true
                         Log.w(TAG, "Live TV container não reconhecido; retentando ${ch.name} como HLS")
                         spinner.visibility = View.VISIBLE
+                        playbackTracker?.metrics?.markPlayerPrepareStart(activeLiveUrl, customHost = isCustomLive)
+                        mainHandler.postDelayed(liveLoadTimeoutRunnable, LIVE_LOAD_TIMEOUT_MS)
                         player?.apply {
                             stop()
                             clearMediaItems()
-                            setMediaSource(buildLiveMediaSource(activeLiveUrl, ch.httpHeaders, forcedMimeType = MimeTypes.APPLICATION_M3U8))
+                            setMediaSource(buildLiveMediaSource(activeLiveUrl, ch.headersForUrl(activeLiveUrl), forcedMimeType = MimeTypes.APPLICATION_M3U8))
                             prepare()
                             playWhenReady = true
                         }
                         return
                     }
-                    if (currentLiveUrlIndex + 1 < urls.size) {
-                        currentLiveUrlIndex++
-                        currentLiveRetriedAsHls = false
-                        val nextUrl = urls[currentLiveUrlIndex]
-                        spinner.visibility = View.VISIBLE
-                        osdSubtitle.text = "${ch.groupTitle} · Backup ${currentLiveUrlIndex + 1}/${urls.size}"
-                        player?.apply {
-                            stop()
-                            clearMediaItems()
-                            setMediaSource(buildLiveMediaSource(nextUrl, ch.httpHeaders))
-                            prepare()
-                            playWhenReady = true
-                        }
-                    } else {
-                        errorDetail.text = "Não foi possível reproduzir ${ch.name} (${error.errorCodeName})."
-                        showPlayerModalWithBlur(errorOverlay, R.id.errorModalCard, btnNextOnError)
-                    }
+                    advanceLiveBackupOrShowError(
+                        reason = "Não foi possível reproduzir ${ch.name} (${error.errorCodeName}).",
+                        errorCode = error.errorCodeName,
+                        isDecoder = decoderErr
+                    )
                 }
             }
         }
@@ -1230,9 +1397,12 @@ class PlayerActivity : WiHubBaseActivity() {
     }
 
     private fun releasePlayer() {
+        cancelStallWatchdog()
+        cancelLiveLoadTimeout()
         playerView.player = null
         activePlayerListener?.let { listener -> player?.removeListener(listener) }
         activePlayerListener = null
+        playbackTracker?.let { tracker -> player?.removeAnalyticsListener(tracker) }
         player?.release()
         player = null
     }
@@ -1288,6 +1458,23 @@ class PlayerActivity : WiHubBaseActivity() {
             return
         }
 
+        // Start a fresh VOD QoE session strictly at Play intent (uncontaminated by detail browsing time)
+        val capsNow = deviceCaps ?: DeviceCodecCapabilities.inspect(applicationContext).also { deviceCaps = it }
+        val isCustomAddon = TelemetryReporter.isCustomAddonUrl(req.sourceManifestUrl)
+        startNewPlaybackTracker(
+            PlaybackSessionMetrics(
+                mode = "vod",
+                contentId = req.contentId,
+                title = req.title,
+                mediaType = req.mediaType,
+                originSurface = req.originSurface,
+                isLowRam = capsNow.isLowRam,
+                isUserCustomAddon = isCustomAddon
+            ).apply {
+                addonId = req.sourceManifestUrl
+            }
+        )
+
         // Fetch credits start timestamp in parallel (best-effort, non-blocking)
         startCreditsFetch(req, sessionToken)
 
@@ -1331,14 +1518,17 @@ class PlayerActivity : WiHubBaseActivity() {
                 }
                 val addons = withContext(Dispatchers.IO) { configStore.load().addons }
                 if (!transitionGuard.isCurrentSession(sessionToken)) return@launch
+                playbackTracker?.metrics?.markSourceResolveStart()
                 val fetched = addonClient.fetchStreamsFromAddons(
                     addons = addons,
                     type = req.mediaType,
                     mediaId = req.contentId,
                     preferredSourceManifestUrl = effectiveSourceManifest
                 )
+                playbackTracker?.metrics?.markSourceResolveEnd()
                 if (!transitionGuard.isCurrentSession(sessionToken)) return@launch
                 val caps = deviceCaps ?: DeviceCodecCapabilities.inspect(applicationContext).also { deviceCaps = it }
+                val rules = RemoteRulesHolder.get()
                 val prioritized = ResolvedStream.prioritizeStreams(
                     streams = fetched,
                     preferredUrl = null, // Never lock onto an expired Continue Watching token URL
@@ -1346,7 +1536,9 @@ class PlayerActivity : WiHubBaseActivity() {
                     failedServerKeys = SessionHolder.failedServersSnapshot(),
                     supports4k = caps.supports4kVideo,
                     supportsDts = caps.supportsDtsAudio,
-                    supportsTrueHd = caps.supportsTrueHdAudio
+                    supportsTrueHd = caps.supportsTrueHdAudio,
+                    demotedStreamHosts = rules.demotedStreamHosts.toSet(),
+                    blockedStreamHosts = rules.blockedStreamHosts.toSet()
                 )
                 vodStreams = if (prioritized.isNotEmpty()) {
                     prioritized
@@ -1550,18 +1742,27 @@ class PlayerActivity : WiHubBaseActivity() {
         val itemBuilder = MediaItem.Builder().setUri(url)
         mimeType?.let { itemBuilder.setMimeType(it) }
         selectedExternalSubtitle?.let { sub ->
+            val subMime = PlaybackSessionMetrics.resolveSubtitleMimeType(sub.url)
             val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                .setMimeType(subMime)
                 .setLanguage(sub.lang)
                 .setLabel(sub.label)
                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                 .build()
             itemBuilder.setSubtitleConfigurations(listOf(subConfig))
+            playbackTracker?.metrics?.subtitleMode = PlaybackSessionMetrics.SUBTITLE_EXTERNAL
         }
 
         // Defer seekTo until STATE_READY so redirected proxy servers don't reject premature Range requests
         pendingSeekMs = if (activeResumePositionMs > 3_000L) activeResumePositionMs else 0L
         justAppliedResumeSeek = false
+
+        val activeStreamObj = vodStreams.getOrNull(currentVodStreamIndex)
+        val mirrorHost = activeStreamObj?.let { ResolvedStream.extractServerKey(it.title, it.directHttpUrl) }.orEmpty()
+        playbackTracker?.metrics?.apply {
+            audioProfile = activeStreamObj?.audioProfile?.name?.lowercase().orEmpty()
+            markPlayerPrepareStart(mirrorHost.ifEmpty { url })
+        }
 
         val mediaItem = itemBuilder.build()
         val dataSourceFactory = createPlaybackDataSourceFactory(
@@ -1612,17 +1813,26 @@ class PlayerActivity : WiHubBaseActivity() {
             val probed = if (trailerModeNow) {
                 ProbedStream(playUrl = url, mimeType = StreamProbeUtils.detectMimeType(url, "", ""))
             } else {
-                probePlayableStream(url, extraHdrs)
+                playbackTracker?.metrics?.markProbeStart()
+                probePlayableStream(url, extraHdrs).also {
+                    playbackTracker?.metrics?.markProbeEnd()
+                }
             }
             if (!transitionGuard.isCurrentSession(sessionToken) || expectedIdx != currentVodStreamIndex) {
                 return@launch
             }
             if (probed.failureReason != null) {
-                if (probed.hardMirrorFailure) {
-                    val srvKey = ResolvedStream.extractServerKey(stream.title)
-                    if (srvKey.isNotEmpty()) {
-                        SessionHolder.recordServerFailure(srvKey, hardConfirmed = true)
-                    }
+                val srvKey = ResolvedStream.extractServerKey(stream.title, stream.directHttpUrl)
+                if (probed.hardMirrorFailure && srvKey.isNotEmpty()) {
+                    SessionHolder.recordServerFailure(srvKey, hardConfirmed = true)
+                }
+                if (!trailerModeNow) {
+                    TelemetryReporter.recordSourceHealth(
+                        kind = "stream_mirror",
+                        rawTargetHost = srvKey.ifEmpty { url },
+                        ok = false,
+                        errorKind = if (probed.hardMirrorFailure) "non_media" else "probe_rejected"
+                    )
                 }
                 tryNextVodSource("Fonte ${expectedIdx + 1} indisponível (${probed.failureReason})")
                 return@launch
@@ -1632,9 +1842,14 @@ class PlayerActivity : WiHubBaseActivity() {
         }
     }
 
-    private fun tryNextVodSource(reason: String, skipIncompatible4k: Boolean = false) {
+    private fun tryNextVodSource(
+        reason: String,
+        skipIncompatible4k: Boolean = false,
+        lastErrorCode: String? = null
+    ) {
         val sessionToken = transitionGuard.sessionToken
         mainHandler.removeCallbacks(vodLoadTimeoutRunnable)
+        cancelStallWatchdog()
         streamResolveJob?.cancel()
         currentSourceRetryCount = 0
         currentSourceSeekRetried = false
@@ -1655,6 +1870,7 @@ class PlayerActivity : WiHubBaseActivity() {
         Log.w(TAG, "Failover VOD -> nextIdx=$nextIndex/${vodStreams.size} reason=$reason skip4k=$skipIncompatible4k")
 
         if (nextIndex < vodStreams.size) {
+            playbackTracker?.metrics?.recordFailover()
             currentVodStreamIndex = nextIndex
             val nextStream = vodStreams[nextIndex]
             val nextLabel = extractQualityAndAudio(nextStream.title)
@@ -1676,13 +1892,27 @@ class PlayerActivity : WiHubBaseActivity() {
             loadingStatusLog.text = "$reason · Trocando automaticamente para fonte ${nextIndex + 1}/${vodStreams.size} ($nextLabel)..."
             playCurrentVodStream(sessionToken)
         } else {
+            playbackTracker?.metrics?.recordFatalError(lastErrorCode ?: "ALL_SOURCES_FAILED", isDecoder = skipIncompatible4k)
             showAllSourcesFailed(sessionToken)
         }
     }
 
     private fun showAllSourcesFailed(sessionToken: Long = transitionGuard.sessionToken) {
         transitionGuard.onTransitionFailedOrPrompted(sessionToken)
+        cancelStallWatchdog()
         stopLogoPulse()
+        val req = vodRequest
+        if (req != null && !req.isTrailer) {
+            TelemetryReporter.recordMissingSource(
+                contentId = req.contentId,
+                title = req.title,
+                mediaType = req.mediaType,
+                reason = if (vodStreams.isEmpty()) MissingSourceReason.ZERO_SOURCES.wireValue
+                else MissingSourceReason.ALL_SOURCES_FAILED.wireValue,
+                sourcesCount = vodStreams.size
+            )
+            flushPlaybackTracker()
+        }
         loadingStatusLog.text = "Todas as ${vodStreams.size} fontes falharam."
         errorDetail.text = "Nenhuma das ${vodStreams.size} fontes disponíveis para ${vodRequest?.title.orEmpty()} respondeu agora."
         showPlayerModalWithBlur(errorOverlay, R.id.errorModalCard, btnRetryStream)
@@ -1796,6 +2026,7 @@ class PlayerActivity : WiHubBaseActivity() {
                 isSelected = textDisabled
             ) {
                 selectedExternalSubtitle = null
+                playbackTracker?.metrics?.subtitleMode = PlaybackSessionMetrics.SUBTITLE_NONE
                 exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                     .build()
@@ -1811,8 +2042,10 @@ class PlayerActivity : WiHubBaseActivity() {
                 PlayerOptionItem(
                     title = langLabel,
                     subtitle = "Legenda embutida",
-                    isSelected = !textDisabled && group.isSelected
+                    isSelected = !textDisabled && selectedExternalSubtitle == null && group.isSelected
                 ) {
+                    selectedExternalSubtitle = null
+                    playbackTracker?.metrics?.subtitleMode = PlaybackSessionMetrics.SUBTITLE_EMBEDDED
                     exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                         .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
@@ -1881,13 +2114,16 @@ class PlayerActivity : WiHubBaseActivity() {
     private fun switchToAudioProfile(profile: StreamAudioProfile) {
         captureCurrentPositionForResume()
         val caps = deviceCaps ?: DeviceCodecCapabilities.inspect(applicationContext).also { deviceCaps = it }
+        val rules = RemoteRulesHolder.get()
         val reordered = ResolvedStream.prioritizeStreams(
             streams = vodStreams,
             preferredProfile = profile,
             failedServerKeys = SessionHolder.failedServersSnapshot(),
             supports4k = caps.supports4kVideo,
             supportsDts = caps.supportsDtsAudio,
-            supportsTrueHd = caps.supportsTrueHdAudio
+            supportsTrueHd = caps.supportsTrueHdAudio,
+            demotedStreamHosts = rules.demotedStreamHosts.toSet(),
+            blockedStreamHosts = rules.blockedStreamHosts.toSet()
         )
         if (reordered.isEmpty()) return
         vodStreams = reordered
@@ -1934,8 +2170,15 @@ class PlayerActivity : WiHubBaseActivity() {
         mainHandler.removeCallbacks(vodLoadTimeoutRunnable)
         stopLogoPulse()
         vodStreams.getOrNull(currentVodStreamIndex)?.let { active ->
-            val srvKey = ResolvedStream.extractServerKey(active.title)
+            val srvKey = ResolvedStream.extractServerKey(active.title, active.directHttpUrl)
             if (srvKey.isNotEmpty()) SessionHolder.clearServerFailure(srvKey)
+            if (!isTrailerMode) {
+                TelemetryReporter.recordSourceHealth(
+                    kind = "stream_mirror",
+                    rawTargetHost = srvKey.ifEmpty { active.directHttpUrl.orEmpty() },
+                    ok = true
+                )
+            }
         }
 
         val req = vodRequest
@@ -2035,6 +2278,8 @@ class PlayerActivity : WiHubBaseActivity() {
         val exo = player ?: return
         val dur = exo.duration.coerceAtLeast(0L)
         val target = scrubTargetMs.coerceIn(0L, if (dur > 0L) dur else Long.MAX_VALUE)
+        cancelStallWatchdog()
+        playbackTracker?.metrics?.markUserSeek()
         exo.seekTo(target)
         if (endScrub) {
             isTimelineScrubbing = false
@@ -2213,6 +2458,8 @@ class PlayerActivity : WiHubBaseActivity() {
         activeCreditsStartMs = null
         mainHandler.removeCallbacks(vodProgressTicker)
         mainHandler.removeCallbacks(vodLoadTimeoutRunnable)
+        cancelStallWatchdog()
+        flushPlaybackTracker()
         nextEpisodeCard.visibility = View.GONE
 
         activePlaybackSessionToken = 0L
@@ -2294,6 +2541,9 @@ class PlayerActivity : WiHubBaseActivity() {
                 if (completed && req.mediaType == "series" && episodesSnapshot.isNotEmpty()) {
                     db.syncSeriesCompletionFromEpisodes(wpItem.toMediaSummary(), episodesSnapshot)
                 }
+            }.onFailure { err ->
+                Log.e(TAG, "Falha ao salvar progresso SQLite para ${req.contentId}", err)
+                TelemetryReporter.recordSqliteErrorThrottled("watch_progress", "saveVodProgress", err)
             }
         }
     }
@@ -2339,14 +2589,83 @@ class PlayerActivity : WiHubBaseActivity() {
             .createMediaSource(item)
     }
 
+    private fun advanceLiveBackupOrShowError(
+        reason: String,
+        errorCode: String = "LIVE_STREAM_ERROR",
+        isDecoder: Boolean = false
+    ) {
+        cancelLiveLoadTimeout()
+        cancelStallWatchdog()
+        val ch = playlist.getOrNull(currentIndex)?.channel ?: return
+        val urls = ch.allStreamUrls()
+        val isCustomLive = TelemetryReporter.isCustomPlaylistUrl(ch.sourcePlaylistUrl)
+        if (currentLiveUrlIndex + 1 < urls.size) {
+            currentLiveUrlIndex++
+            currentLiveRetriedAsHls = false
+            hasRevealedLiveChannel = false
+            val nextUrl = urls[currentLiveUrlIndex]
+            playbackTracker?.metrics?.recordFailover()
+            playbackTracker?.metrics?.markPlayerPrepareStart(nextUrl, customHost = isCustomLive)
+            spinner.visibility = View.VISIBLE
+            osdSubtitle.text = "${ch.groupTitle} · Backup ${currentLiveUrlIndex + 1}/${urls.size}"
+            mainHandler.postDelayed(liveLoadTimeoutRunnable, LIVE_LOAD_TIMEOUT_MS)
+            player?.apply {
+                stop()
+                clearMediaItems()
+                setMediaSource(buildLiveMediaSource(nextUrl, ch.headersForUrl(nextUrl)))
+                prepare()
+                playWhenReady = true
+            }
+        } else {
+            playbackTracker?.metrics?.recordFatalError(errorCode, isDecoder = isDecoder)
+            flushPlaybackTracker()
+            TelemetryReporter.recordMissingSource(
+                contentId = ch.id,
+                title = ch.name,
+                mediaType = "live",
+                reason = "live_all_failed",
+                addonsTried = listOf(
+                    TelemetryReporter.sanitizeHost(
+                        ch.sourcePlaylistUrl.ifBlank { ch.playlistName },
+                        isUserCustom = isCustomLive
+                    )
+                ).filter { it.isNotEmpty() },
+                sourcesCount = urls.size
+            )
+            errorDetail.text = reason
+            showPlayerModalWithBlur(errorOverlay, R.id.errorModalCard, btnNextOnError)
+        }
+    }
+
     private fun playChannelAt(index: Int) {
+        cancelLiveLoadTimeout()
+        cancelStallWatchdog()
         val entry = playlist[index]
         val ch = entry.channel
         val prog = entry.currentProgram
         currentLiveUrlIndex = 0
         currentLiveRetriedAsHls = false
+        hasRevealedLiveChannel = false
         val urls = ch.allStreamUrls()
         val firstUrl = urls.firstOrNull() ?: ch.streamUrl
+        val isCustomLive = TelemetryReporter.isCustomPlaylistUrl(ch.sourcePlaylistUrl)
+        val capsNow = deviceCaps ?: DeviceCodecCapabilities.inspect(applicationContext).also { deviceCaps = it }
+
+        startNewPlaybackTracker(
+            PlaybackSessionMetrics(
+                mode = "live",
+                contentId = ch.id,
+                title = ch.name,
+                mediaType = "live",
+                originSurface = "live_tv",
+                isLowRam = capsNow.isLowRam,
+                isUserCustomHost = isCustomLive,
+                isUserCustomAddon = isCustomLive
+            ).apply {
+                addonId = ch.sourcePlaylistUrl.ifBlank { ch.playlistName }
+                markPlayerPrepareStart(firstUrl, customHost = isCustomLive)
+            }
+        )
 
         errorOverlay.visibility = View.GONE
         loadingSplashLayer.visibility = View.GONE
@@ -2381,11 +2700,13 @@ class PlayerActivity : WiHubBaseActivity() {
 
         showOsd(focusButtons = false)
 
-        Log.i(TAG, "Abrindo LiveTV canal=${ch.name} headers=${ch.httpHeaders.size}")
+        val headers = ch.headersForUrl(firstUrl)
+        Log.i(TAG, "Abrindo LiveTV canal=${ch.name} headers=${headers.size}")
+        mainHandler.postDelayed(liveLoadTimeoutRunnable, LIVE_LOAD_TIMEOUT_MS)
         player?.apply {
             stop()
             clearMediaItems()
-            setMediaSource(buildLiveMediaSource(firstUrl, ch.httpHeaders))
+            setMediaSource(buildLiveMediaSource(firstUrl, headers))
             prepare()
             playWhenReady = true
         }
@@ -2625,6 +2946,8 @@ class PlayerActivity : WiHubBaseActivity() {
         private const val TAG = "WiHubPlayer"
         private const val EXTRA_INDEX = "channel_index"
         private const val EXTRA_IS_VOD = "is_vod"
+        private const val STALL_WATCHDOG_TIMEOUT_MS = 22_000L
+        private const val LIVE_LOAD_TIMEOUT_MS = 18_000L
         private const val STREAM_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
@@ -2674,7 +2997,8 @@ class PlayerActivity : WiHubBaseActivity() {
             currentEpisodeIndex: Int = -1,
             streamsPreloaded: Boolean = false,
             httpHeaders: Map<String, String> = emptyMap(),
-            sourceManifestUrl: String = ""
+            sourceManifestUrl: String = "",
+            originSurface: String = ""
         ) {
             SessionHolder.vodRequest = VodPlayRequest(
                 contentId = contentId,
@@ -2692,7 +3016,8 @@ class PlayerActivity : WiHubBaseActivity() {
                 currentEpisodeIndex = currentEpisodeIndex,
                 httpHeaders = httpHeaders,
                 streamsPreloaded = streamsPreloaded,
-                sourceManifestUrl = sourceManifestUrl
+                sourceManifestUrl = sourceManifestUrl,
+                originSurface = originSurface
             )
             val intent = Intent(context, PlayerActivity::class.java).apply {
                 putExtra(EXTRA_IS_VOD, true)

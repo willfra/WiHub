@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -42,6 +43,7 @@ import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WiHubConfigStore
 import com.wihub.tv.iptv.IptvRepository
 import com.wihub.tv.player.PlayerActivity
+import com.wihub.tv.telemetry.SearchSessionAuditTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -115,6 +117,8 @@ class SearchActivity : WiHubBaseActivity() {
     private var isListeningVoice: Boolean = false
     private var micPulseAnimator: AnimatorSet? = null
     private val defaultSearchHint = "Buscar filmes, séries, canais ao vivo ou apps..."
+    private val searchAudit = SearchSessionAuditTracker()
+    private var pendingInputMode: String = SearchSessionAuditTracker.MODE_TEXT
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -140,9 +144,24 @@ class SearchActivity : WiHubBaseActivity() {
                 ?.trim()
                 .orEmpty()
             if (spoken.isNotBlank()) {
+                pendingInputMode = SearchSessionAuditTracker.MODE_VOICE_SYSTEM
+                suppressNextTextWatcher = true
                 animateVoiceTextIntoInput(spoken)
+                suppressNextTextWatcher = false
                 runGlobalSearch(immediate = true, saveToHistory = true)
+            } else {
+                searchAudit.recordAsrError(SearchSessionAuditTracker.MODE_VOICE_SYSTEM, "no_match")
             }
+        } else if (result.resultCode != Activity.RESULT_CANCELED) {
+            val errCode = when (result.resultCode) {
+                RecognizerIntent.RESULT_AUDIO_ERROR -> "audio_error"
+                RecognizerIntent.RESULT_CLIENT_ERROR -> "client_error"
+                RecognizerIntent.RESULT_NETWORK_ERROR -> "network_error"
+                RecognizerIntent.RESULT_NO_MATCH -> "no_match"
+                RecognizerIntent.RESULT_SERVER_ERROR -> "server_error"
+                else -> "system_error_${result.resultCode}"
+            }
+            searchAudit.recordAsrError(SearchSessionAuditTracker.MODE_VOICE_SYSTEM, errCode)
         }
     }
 
@@ -177,6 +196,11 @@ class SearchActivity : WiHubBaseActivity() {
     override fun onPause() {
         inlineTrailers.releaseAll()
         super.onPause()
+    }
+
+    override fun onStop() {
+        searchAudit.flushPendingAsAbandoned()
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -581,6 +605,7 @@ class SearchActivity : WiHubBaseActivity() {
 
         historyAdapter = SuggestionAdapter(emptyList()) { term ->
             hideSoftKeyboard()
+            pendingInputMode = SearchSessionAuditTracker.MODE_TEXT
             suppressNextTextWatcher = true
             searchInput.setText(term)
             searchInput.setSelection(term.length)
@@ -606,7 +631,8 @@ class SearchActivity : WiHubBaseActivity() {
             onClick = { summary ->
                 inlineTrailers.releaseAll()
                 saveCurrentQueryToHistoryIfNeeded()
-                MediaDetailActivity.launch(this, summary)
+                searchAudit.onResultClicked(if (summary.type == "series") "series" else "movie")
+                MediaDetailActivity.launch(this, summary, originSurface = "search")
             },
             onLongClick = { summary, anchor ->
                 inlineTrailers.cancelAllPreviews(immediate = true)
@@ -616,6 +642,7 @@ class SearchActivity : WiHubBaseActivity() {
                 saveCurrentQueryToHistoryIfNeeded()
                 val playing = inlineTrailers.handOffActiveTrailerForFullscreen(cardView, summary)
                 if (playing != null) {
+                    searchAudit.onResultClicked("trailer")
                     PlayerActivity.launchTrailer(
                         context = this,
                         summary = playing.item,
@@ -625,7 +652,8 @@ class SearchActivity : WiHubBaseActivity() {
                     )
                 } else {
                     inlineTrailers.releaseAll()
-                    MediaDetailActivity.launch(this, summary)
+                    searchAudit.onResultClicked(if (summary.type == "series") "series" else "movie")
+                    MediaDetailActivity.launch(this, summary, originSurface = "search")
                 }
             },
             onCardFocusChanged = { summary, cardView, hasFocus ->
@@ -647,6 +675,7 @@ class SearchActivity : WiHubBaseActivity() {
             matchParentWidth = false,
             onChannelClick = { list, index ->
                 saveCurrentQueryToHistoryIfNeeded()
+                searchAudit.onResultClicked("live")
                 PlayerActivity.launch(this, list, index)
             }
         )
@@ -656,6 +685,7 @@ class SearchActivity : WiHubBaseActivity() {
 
         appsAdapter = AppsAdapter { app ->
             saveCurrentQueryToHistoryIfNeeded()
+            searchAudit.onResultClicked("app")
             runCatching { startActivity(app.launchIntent) }
         }
         appsRecycler.layoutManager = AlignedTvLinearLayoutManager(this)
@@ -668,6 +698,8 @@ class SearchActivity : WiHubBaseActivity() {
         }
         btnClearSearch.setOnClickListener {
             hideSoftKeyboard()
+            searchAudit.flushPendingAsAbandoned()
+            pendingInputMode = SearchSessionAuditTracker.MODE_TEXT
             searchInput.setText("")
             searchInput.requestFocus()
             loadTrendingSuggestions()
@@ -698,6 +730,7 @@ class SearchActivity : WiHubBaseActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 if (suppressNextTextWatcher) return
+                pendingInputMode = SearchSessionAuditTracker.MODE_TEXT
                 val text = s?.toString()?.trim().orEmpty()
                 btnClearSearch.visibility = if (text.isNotEmpty()) View.VISIBLE else View.GONE
                 updateContextChipsForQuery(text)
@@ -805,6 +838,19 @@ class SearchActivity : WiHubBaseActivity() {
 
             override fun onError(error: Int) {
                 stopInlineVoiceListening()
+                val errLabel = when (error) {
+                    SpeechRecognizer.ERROR_AUDIO -> "audio"
+                    SpeechRecognizer.ERROR_CLIENT -> "client"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "insufficient_permissions"
+                    SpeechRecognizer.ERROR_NETWORK -> "network"
+                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "network_timeout"
+                    SpeechRecognizer.ERROR_NO_MATCH -> "no_match"
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "recognizer_busy"
+                    SpeechRecognizer.ERROR_SERVER -> "server"
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "speech_timeout"
+                    else -> "error_$error"
+                }
+                searchAudit.recordAsrError(SearchSessionAuditTracker.MODE_VOICE_INLINE, errLabel)
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
@@ -832,8 +878,13 @@ class SearchActivity : WiHubBaseActivity() {
                     ?.trim()
                     .orEmpty()
                 if (spoken.isNotBlank()) {
+                    pendingInputMode = SearchSessionAuditTracker.MODE_VOICE_INLINE
+                    suppressNextTextWatcher = true
                     animateVoiceTextIntoInput(spoken)
+                    suppressNextTextWatcher = false
                     runGlobalSearch(immediate = true, saveToHistory = true)
+                } else {
+                    searchAudit.recordAsrError(SearchSessionAuditTracker.MODE_VOICE_INLINE, "no_match")
                 }
             }
 
@@ -1129,9 +1180,11 @@ class SearchActivity : WiHubBaseActivity() {
             SearchHistoryStore.add(this, query)
             refreshSearchHistoryUi()
         }
+        val activeInputMode = pendingInputMode
         searchJob?.cancel()
         searchJob = uiScope.launch {
             if (!immediate) delay(420L)
+            val searchStartedMs = SystemClock.elapsedRealtime()
             val streamingAllowed = BillingManager.refreshLocalEvaluation(this@SearchActivity).isStreamingAllowed
             if (!streamingAllowed) {
                 searchStatus.visibility = View.VISIBLE
@@ -1162,6 +1215,14 @@ class SearchActivity : WiHubBaseActivity() {
                     searchStatus.visibility = View.VISIBLE
                     searchStatus.text = "Nenhum app encontrado para \"$query\"."
                 }
+                val latencyMs = (SystemClock.elapsedRealtime() - searchStartedMs).coerceIn(0L, 60_000L).toInt()
+                searchAudit.onSearchCompleted(
+                    rawQuery = query,
+                    inputMode = activeInputMode,
+                    resultsCount = appHits.size,
+                    verifiedCount = appHits.size,
+                    latencyMs = latencyMs
+                )
                 restoreFocusIfLostAfterUpdate(prevSlot)
                 return@launch
             }
@@ -1186,6 +1247,7 @@ class SearchActivity : WiHubBaseActivity() {
             val liveHits = liveDeferred.await()
             val appHits = appsDeferred.await()
             val mediaHits = mediaDeferred.await()
+            val latencyMs = (SystemClock.elapsedRealtime() - searchStartedMs).coerceIn(0L, 60_000L).toInt()
 
             val prevSlot = captureCurrentFocusSlot()
 
@@ -1215,6 +1277,13 @@ class SearchActivity : WiHubBaseActivity() {
             }
 
             val total = liveHits.size + mediaHits.size + appHits.size
+            searchAudit.onSearchCompleted(
+                rawQuery = query,
+                inputMode = activeInputMode,
+                resultsCount = total,
+                verifiedCount = mediaHits.size + liveHits.size,
+                latencyMs = latencyMs
+            )
             if (total == 0) {
                 searchStatus.visibility = View.VISIBLE
                 searchStatus.text = "Nenhum resultado encontrado para \"$query\"."

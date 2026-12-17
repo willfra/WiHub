@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { ensureOnboardingSchema, getSql } from "@/lib/db";
+import { recordSubscriptionEvent } from "@/lib/auditEvents";
 import { normalizeUserCode, randomTokenHex, sha256Hex } from "@/lib/crypto";
 import {
   DAY_MS,
@@ -176,6 +177,28 @@ export async function POST(req: Request) {
     `;
 
     const postEntitlement = await getUserEntitlement(user.id);
+
+    if (trialDecision.trialGranted) {
+      void recordSubscriptionEvent({
+        userId: user.id,
+        eventType: "trial_started",
+        metadata: { deviceId, deviceName, appVersion },
+      });
+    } else if (
+      trialDecision.trialDenialReason === "device_used" ||
+      trialDecision.trialDenialReason === "account_used"
+    ) {
+      void recordSubscriptionEvent({
+        userId: user.id,
+        eventType: "trial_denied",
+        metadata: {
+          reason: trialDecision.trialDenialReason,
+          deviceId,
+          deviceName,
+          appVersion,
+        },
+      });
+    }
 
     return NextResponse.json({
       ok: true,

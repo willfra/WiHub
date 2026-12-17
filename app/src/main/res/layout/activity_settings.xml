@@ -494,9 +494,26 @@
                             android:textSize="13.5sp" />
 
                         <TextView
+                            android:id="@+id/btnSettingsToggleDiagnostics"
+                            style="@style/WiHubModalOption"
+                            android:layout_width="460dp"
+                            android:layout_marginBottom="10dp"
+                            android:drawableStart="@drawable/ic_check_circle_outline"
+                            android:text="Enviar diagnósticos anônimos: Ativado" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="16dp"
+                            android:lineSpacingExtra="2dp"
+                            android:text="Ajuda a identificar travamentos e filmes sem fonte. Nenhuma URL privada ou e-mail é enviado; ao desativar, os arquivos locais são apagados imediatamente."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp" />
+
+                        <TextView
                             android:id="@+id/btnSettingsOpenAndroid"
                             style="@style/WiHubModalOption"
-                            android:layout_width="420dp"
+                            android:layout_width="460dp"
                             android:drawableStart="@drawable/ic_nav_settings"
                             android:text="Abrir Configurações do Android TV" />
                     </LinearLayout>

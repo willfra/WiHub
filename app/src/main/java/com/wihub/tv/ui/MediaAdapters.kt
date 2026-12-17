@@ -18,6 +18,7 @@ import com.wihub.tv.R
 import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WatchProgressItem
+import com.wihub.tv.telemetry.PosterFailureAggregator
 
 class ContinueWatchingAdapter(
     private val onClick: (WatchProgressItem) -> Unit,
@@ -592,8 +593,15 @@ class PosterCatalogAdapter(
         fun markUrlFailed(url: String) {
             val clean = url.trim()
             if (clean.isEmpty()) return
+            var addedNew = false
             synchronized(failedUrlsLock) {
+                if (!failedPosterUrls.containsKey(clean)) {
+                    addedNew = true
+                }
                 failedPosterUrls[clean] = true
+            }
+            if (addedNew) {
+                PosterFailureAggregator.shared.recordFailure(clean)
             }
         }
 

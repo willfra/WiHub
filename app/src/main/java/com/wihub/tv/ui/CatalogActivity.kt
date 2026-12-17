@@ -603,7 +603,7 @@ class CatalogActivity : WiHubBaseActivity() {
             shelfKeyProvider = { shelf -> buildShelfKey(shelf) },
             onItemClick = { item ->
                 inlineTrailers.releaseAll()
-                MediaDetailActivity.launch(this, item)
+                MediaDetailActivity.launch(this, item, originSurface = "catalog_shelf")
             },
             onCardClick = { item, cardView ->
                 val playing = inlineTrailers.handOffActiveTrailerForFullscreen(cardView, item)
@@ -617,7 +617,7 @@ class CatalogActivity : WiHubBaseActivity() {
                     )
                 } else {
                     inlineTrailers.releaseAll()
-                    MediaDetailActivity.launch(this, item)
+                    MediaDetailActivity.launch(this, item, originSurface = "catalog_shelf")
                 }
             },
             onItemFocused = { item -> scheduleDynamicHeroUpdate(item) },

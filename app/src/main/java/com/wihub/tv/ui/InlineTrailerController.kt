@@ -125,6 +125,8 @@ class InlineTrailerController(
         var widthAnimator: ValueAnimator? = null
     )
 
+    private val previewErrorThrottle = com.wihub.tv.telemetry.EventThrottleGuard(60_000L)
+
     private data class CollapsingEntry(
         val animator: ValueAnimator,
         val snapNow: () -> Unit
@@ -150,6 +152,17 @@ class InlineTrailerController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            runCatching {
+                android.util.Log.w("InlineTrailer", "Preview player error: ${error.errorCodeName}")
+            }
+            if (previewErrorThrottle.tryAcquire(error.errorCodeName)) {
+                com.wihub.tv.telemetry.TelemetryReporter.recordSourceHealth(
+                    kind = "trailer",
+                    rawTargetHost = "trailer_player",
+                    ok = false,
+                    errorKind = error.errorCodeName.take(80)
+                )
+            }
             if (isHttpAuthError(error)) {
                 TrailerCache.evictUrl(currentPreviewUrl)
                 if (currentPreviewItemId.isNotBlank()) {

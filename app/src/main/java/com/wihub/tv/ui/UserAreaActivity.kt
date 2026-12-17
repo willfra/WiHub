@@ -362,14 +362,14 @@ class UserAreaActivity : WiHubBaseActivity() {
                 )
             } else {
                 inlineTrailers.releaseAll()
-                MediaDetailActivity.launch(this, item)
+                MediaDetailActivity.launch(this, item, originSurface = "user_area")
             }
         }
 
         val sharedPool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 16) }
 
         favoritesAdapter = PosterCatalogAdapter(
-            onClick = { item -> MediaDetailActivity.launch(this, item) },
+            onClick = { item -> MediaDetailActivity.launch(this, item, originSurface = "user_area") },
             onLongClick = { item, anchor ->
                 inlineTrailers.cancelAllPreviews(immediate = true)
                 mediaActions.showForMedia(item, anchor)
@@ -389,7 +389,7 @@ class UserAreaActivity : WiHubBaseActivity() {
         userFavoritesRecycler.adapter = favoritesAdapter
 
         watchLaterAdapter = PosterCatalogAdapter(
-            onClick = { item -> MediaDetailActivity.launch(this, item) },
+            onClick = { item -> MediaDetailActivity.launch(this, item, originSurface = "user_area") },
             onLongClick = { item, anchor ->
                 inlineTrailers.cancelAllPreviews(immediate = true)
                 mediaActions.showForMedia(item, anchor)
@@ -501,7 +501,7 @@ class UserAreaActivity : WiHubBaseActivity() {
     private fun resumeOrOpenWatchItem(item: WatchProgressItem) {
         if (!BillingManager.ensureStreamingAccess(this)) return
         if (item.isCompleted()) {
-            MediaDetailActivity.launch(this, item.toMediaSummary())
+            MediaDetailActivity.launch(this, item.toMediaSummary(), originSurface = "user_area")
             return
         }
         PlayerActivity.launchVod(

@@ -5,6 +5,7 @@ import { getSql } from "@/lib/db";
 import { grantPaymentIfNotGranted } from "@/lib/payments/grant";
 import { paymentProvider } from "@/lib/payments/mercadopago";
 import { validateSupportAmount } from "@/lib/payments/provider";
+import { recordOperationalEvent, resolveUserEconomyBand } from "@/lib/auditEvents";
 
 export async function POST(req: Request) {
   try {
@@ -33,6 +34,7 @@ export async function POST(req: Request) {
 
     const paymentId = crypto.randomUUID();
     const sql = getSql();
+    const econ = await resolveUserEconomyBand(user.id);
 
     if (recurring) {
       const subRes = await paymentProvider.createCardRecurring({
@@ -54,7 +56,13 @@ export async function POST(req: Request) {
           ${amountCents},
           ${status},
           30,
-          ${JSON.stringify({ isSandbox: subRes.isSandbox, preapprovalId: subRes.preapprovalId })}::jsonb
+          ${JSON.stringify({
+            isSandbox: subRes.isSandbox,
+            preapprovalId: subRes.preapprovalId,
+            economyBand: econ.economyBand,
+            titlesWatched30d: econ.titlesWatched30d,
+            minutesWatched30d: econ.minutesWatched30d,
+          })}::jsonb
         )
       `;
 
@@ -108,7 +116,13 @@ export async function POST(req: Request) {
         ${amountCents},
         ${cardRes.status === "approved" ? "pending" : cardRes.status},
         30,
-        ${JSON.stringify({ isSandbox: cardRes.isSandbox, statusDetail: cardRes.statusDetail })}::jsonb
+        ${JSON.stringify({
+          isSandbox: cardRes.isSandbox,
+          statusDetail: cardRes.statusDetail,
+          economyBand: econ.economyBand,
+          titlesWatched30d: econ.titlesWatched30d,
+          minutesWatched30d: econ.minutesWatched30d,
+        })}::jsonb
       )
     `;
 
@@ -126,6 +140,12 @@ export async function POST(req: Request) {
     });
   } catch (err) {
     console.error("[payments/card]", err);
+    void recordOperationalEvent({
+      category: "payment_api",
+      severity: "error",
+      code: "mp_create_card_failed",
+      message: err instanceof Error ? err.message : "Erro ao processar pagamento com cartão",
+    });
     return NextResponse.json({ error: "Não foi possível processar o cartão. Verifique os dados e tente novamente." }, { status: 500 });
   }
 }

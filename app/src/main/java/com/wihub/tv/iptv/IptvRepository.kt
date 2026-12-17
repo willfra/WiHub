@@ -2,9 +2,12 @@ package com.wihub.tv.iptv
 
 import android.content.Context
 import com.wihub.tv.data.PlaylistConfig
+import com.wihub.tv.data.RemoteRulesHolder
 import com.wihub.tv.data.WiHubConfigStore
 import com.wihub.tv.network.NetworkModule
 import com.wihub.tv.network.NetworkModule.awaitCall
+import com.wihub.tv.telemetry.TelemetryReporter
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -46,13 +49,24 @@ class IptvRepository(private val context: Context) {
         }
 
         val forceNetwork = force || sigChanged
+        val previousChannels = if (hasChannels) db.queryChannels(limit = null) else emptyList()
 
-        // 1. Download & parse all M3U playlists in parallel
-        val rawChannels = coroutineScope {
+        // 1. Download & parse all M3U playlists in parallel (keeping per-playlist success/failure)
+        val fetchedByPlaylist: Map<String, List<LiveChannel>?> = coroutineScope {
             playlists.map { pl ->
-                async { fetchPlaylistChannels(pl, forceNetwork = forceNetwork) }
-            }.awaitAll().filterNotNull().flatten()
+                async { pl.m3uUrl to fetchPlaylistChannels(pl, forceNetwork = forceNetwork) }
+            }.awaitAll().toMap()
         }
+
+        // Preserve cached channels for any playlist that transiently failed so partial outages
+        // never wipe out healthy playlists for 6 hours.
+        val mergedDecision = mergeSyncedPlaylistsSafely(
+            requestedPlaylists = playlists,
+            fetchedByPlaylistUrl = fetchedByPlaylist,
+            previousCachedChannels = previousChannels,
+            playlistsSignatureChanged = sigChanged
+        )
+        val rawChannels = mergedDecision.combinedChannels
 
         // 2. Download & parse distinct EPG feeds in parallel (streaming, filtered to our channel tvgIds and [-2h..+24h])
         val allowedTvgIds = rawChannels.mapNotNull { it.tvgId.takeIf { id -> id.isNotBlank() } }.toSet()
@@ -72,14 +86,30 @@ class IptvRepository(private val context: Context) {
         }
         val epgChannelIds = allPrograms.map { it.channelTvgId }.toSet()
 
-        // 3. Globally merge & deduplicate channels across all playlists (preserving backup URLs for failover!)
-        val mergedChannels = ChannelDeduplicator.mergeAndDeduplicate(rawChannels, epgChannelIds)
-        if (mergedChannels.isNotEmpty()) {
+        // 3. Globally merge & deduplicate channels across all playlists (preserving per-backup headers & remote dead hosts)
+        val deadHosts = RemoteRulesHolder.get().deadIptvHosts.toSet()
+        val mergedChannels = ChannelDeduplicator.mergeAndDeduplicate(rawChannels, epgChannelIds, deadHosts)
+        if (mergedDecision.shouldReplaceDatabase && mergedChannels.isNotEmpty()) {
             db.replaceChannels(mergedChannels)
             db.setLastPlaylistsSignature(playlistSig)
         }
         if (allPrograms.isNotEmpty()) {
             db.replaceEpgPrograms(allPrograms)
+        }
+
+        if (mergedChannels.isNotEmpty()) {
+            val withEpg = mergedChannels.count { it.tvgId.isNotBlank() && it.tvgId in epgChannelIds }
+            val coveragePct = ((withEpg * 100) / mergedChannels.size).coerceIn(0, 100)
+            TelemetryReporter.recordEvent(
+                "iptv_sync_summary",
+                JSONObject().apply {
+                    put("channelCount", mergedChannels.size)
+                    put("epgCoveragePct", coveragePct)
+                    put("failedPlaylistsCount", mergedDecision.failedPlaylistsCount)
+                    put("preservedFromCacheCount", mergedDecision.preservedFromCacheCount)
+                    put("abortedDropProtection", !mergedDecision.shouldReplaceDatabase)
+                }
+            )
         }
 
         SyncResult(
@@ -189,23 +219,68 @@ class IptvRepository(private val context: Context) {
             channels.map { LiveChannelWithNow(it, epgMap[it.tvgId]) }
         }
 
-    private suspend fun fetchPlaylistChannels(pl: PlaylistConfig, forceNetwork: Boolean = false): List<LiveChannel>? = try {
-        val reqBuilder = Request.Builder().url(pl.m3uUrl).header("User-Agent", "WiHub/0.2")
-        if (forceNetwork) reqBuilder.cacheControl(CacheControl.FORCE_NETWORK)
-        val req = reqBuilder.build()
-        client.awaitCall(req).use { resp ->
-            if (!resp.isSuccessful) {
-                NetworkModule.safeLogWarn("WiHubIptv", "M3U HTTP ${resp.code} ${pl.name} (${req.url.host})")
-                return null
+    private suspend fun fetchPlaylistChannels(pl: PlaylistConfig, forceNetwork: Boolean = false): List<LiveChannel>? {
+        val isCustom = TelemetryReporter.isCustomPlaylistUrl(pl.m3uUrl)
+        val t0 = System.currentTimeMillis()
+        return try {
+            val reqBuilder = Request.Builder().url(pl.m3uUrl).header("User-Agent", "WiHub/0.2")
+            if (forceNetwork) reqBuilder.cacheControl(CacheControl.FORCE_NETWORK)
+            val req = reqBuilder.build()
+            client.awaitCall(req).use { resp ->
+                val latency = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(0)
+                if (!resp.isSuccessful) {
+                    NetworkModule.safeLogWarn("WiHubIptv", "M3U HTTP ${resp.code} ${pl.name} (${req.url.host})")
+                    TelemetryReporter.recordSourceHealth(
+                        kind = "iptv_playlist",
+                        rawTargetHost = pl.m3uUrl,
+                        ok = false,
+                        latencyMs = latency,
+                        statusCode = resp.code,
+                        errorKind = "http_${resp.code}",
+                        itemsCount = 0,
+                        isUserCustomHost = isCustom
+                    )
+                    return null
+                }
+                val body = resp.body ?: return null
+                val parsed = M3uParser.parse(body.byteStream(), pl.name).map { ch ->
+                    ch.copy(
+                        sourcePlaylistUrl = pl.m3uUrl,
+                        backupHeaders = if (ch.httpHeaders.isNotEmpty()) {
+                            mapOf(ch.streamUrl.trim() to ch.httpHeaders)
+                        } else {
+                            emptyMap()
+                        }
+                    )
+                }
+                TelemetryReporter.recordSourceHealth(
+                    kind = "iptv_playlist",
+                    rawTargetHost = pl.m3uUrl,
+                    ok = parsed.isNotEmpty(),
+                    latencyMs = latency,
+                    statusCode = resp.code,
+                    errorKind = if (parsed.isEmpty()) "empty_playlist" else null,
+                    itemsCount = parsed.size,
+                    isUserCustomHost = isCustom
+                )
+                parsed
             }
-            val body = resp.body ?: return null
-            M3uParser.parse(body.byteStream(), pl.name)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            val latency = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(0)
+            NetworkModule.safeLogWarn("WiHubIptv", "M3U ${pl.name} falhou: ${t.javaClass.simpleName}: ${t.message}")
+            TelemetryReporter.recordSourceHealth(
+                kind = "iptv_playlist",
+                rawTargetHost = pl.m3uUrl,
+                ok = false,
+                latencyMs = latency,
+                errorKind = t.javaClass.simpleName,
+                itemsCount = 0,
+                isUserCustomHost = isCustom
+            )
+            null
         }
-    } catch (ce: CancellationException) {
-        throw ce
-    } catch (t: Throwable) {
-        NetworkModule.safeLogWarn("WiHubIptv", "M3U ${pl.name} falhou: ${t.javaClass.simpleName}: ${t.message}")
-        null
     }
 
     private suspend fun fetchEpgPrograms(
@@ -246,5 +321,72 @@ class IptvRepository(private val context: Context) {
     } catch (t: Throwable) {
         NetworkModule.safeLogWarn("WiHubIptv", "EPG falhou ($epgUrl): ${t.javaClass.simpleName}: ${t.message}")
         null
+    }
+
+    data class SafePlaylistMergeResult(
+        val combinedChannels: List<LiveChannel>,
+        val shouldReplaceDatabase: Boolean,
+        val failedPlaylistsCount: Int,
+        val preservedFromCacheCount: Int
+    )
+
+    companion object {
+        /**
+         * Pure non-destructive merge strategy for multi-playlist IPTV syncs:
+         * - Keeps freshly downloaded channels for every playlist that succeeded.
+         * - Preserves previously cached channels for any playlist that failed or returned empty.
+         * - Aborts DB replacement if ALL playlists failed or if an unchanged playlist set
+         *   suffers an unexpected >60% channel drop while at least one playlist failed.
+         */
+        fun mergeSyncedPlaylistsSafely(
+            requestedPlaylists: List<PlaylistConfig>,
+            fetchedByPlaylistUrl: Map<String, List<LiveChannel>?>,
+            previousCachedChannels: List<LiveChannel>,
+            playlistsSignatureChanged: Boolean
+        ): SafePlaylistMergeResult {
+            val combined = ArrayList<LiveChannel>()
+            var failedCount = 0
+            var preservedCount = 0
+            var succeededCount = 0
+
+            for (pl in requestedPlaylists) {
+                val fresh = fetchedByPlaylistUrl[pl.m3uUrl]
+                if (!fresh.isNullOrEmpty()) {
+                    combined.addAll(fresh)
+                    succeededCount += 1
+                } else {
+                    failedCount += 1
+                    val cachedForPlaylist = previousCachedChannels.filter { ch ->
+                        (ch.sourcePlaylistUrl.isNotBlank() && ch.sourcePlaylistUrl.equals(pl.m3uUrl, ignoreCase = true)) ||
+                            ch.playlistName.equals(pl.name, ignoreCase = true)
+                    }
+                    if (cachedForPlaylist.isNotEmpty()) {
+                        combined.addAll(cachedForPlaylist)
+                        preservedCount += cachedForPlaylist.size
+                    }
+                }
+            }
+
+            if (succeededCount == 0) {
+                return SafePlaylistMergeResult(
+                    combinedChannels = previousCachedChannels,
+                    shouldReplaceDatabase = false,
+                    failedPlaylistsCount = failedCount,
+                    preservedFromCacheCount = previousCachedChannels.size
+                )
+            }
+
+            val abruptDrop = !playlistsSignatureChanged &&
+                failedCount > 0 &&
+                previousCachedChannels.size >= 20 &&
+                combined.size < (previousCachedChannels.size * 40) / 100
+
+            return SafePlaylistMergeResult(
+                combinedChannels = combined,
+                shouldReplaceDatabase = !abruptDrop && combined.isNotEmpty(),
+                failedPlaylistsCount = failedCount,
+                preservedFromCacheCount = preservedCount
+            )
+        }
     }
 }

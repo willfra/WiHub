@@ -2,6 +2,7 @@ package com.wihub.tv.catalog
 
 import android.content.Context
 import com.wihub.tv.data.WiHubConfigStore
+import com.wihub.tv.telemetry.TelemetryReporter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -24,6 +25,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 data class CachedShelf(
     val title: String,
@@ -179,10 +181,16 @@ object CatalogCacheManager {
         }
     }
 
+    private val ptNegativeInsertedSinceRefresh = AtomicInteger(0)
+    private val degradedShelvesSavedSinceRefresh = AtomicInteger(0)
+
     fun markNegativeMeta(type: String, id: String, nowMs: Long = System.currentTimeMillis()) {
         val key = metaKey(type, id)
         synchronized(ptCacheLock) {
-            ptNegativeCache[key] = nowMs + PT_NEGATIVE_TTL_MS
+            val prev = ptNegativeCache.put(key, nowMs + PT_NEGATIVE_TTL_MS)
+            if (prev == null || nowMs >= prev) {
+                ptNegativeInsertedSinceRefresh.incrementAndGet()
+            }
         }
     }
 
@@ -225,8 +233,14 @@ object CatalogCacheManager {
         previous: List<MediaItemSummary>,
         incoming: List<MediaItemSummary>
     ): List<MediaItemSummary> {
-        if (incoming.isEmpty()) return previous
+        if (incoming.isEmpty()) {
+            if (previous.isNotEmpty()) {
+                degradedShelvesSavedSinceRefresh.incrementAndGet()
+            }
+            return previous
+        }
         if (previous.size >= 5 && incoming.size * 100 < previous.size * 60) {
+            degradedShelvesSavedSinceRefresh.incrementAndGet()
             return previous
         }
         return incoming
@@ -374,6 +388,10 @@ object CatalogCacheManager {
 
     private suspend fun refreshAllInternal(appCtx: Context, force: Boolean) {
         if (!refreshMutex.tryLock()) return
+        val startedAtMs = System.currentTimeMillis()
+        val hadDiskCacheHit = _homeFlow.value?.isNotEmpty() == true
+        ptNegativeInsertedSinceRefresh.set(0)
+        degradedShelvesSavedSinceRefresh.set(0)
         try {
             val needHome = force || isStale() || _homeFlow.value == null
             val needGenres = force || areGenresStale() || _moviesFlow.value == null || _seriesFlow.value == null
@@ -511,6 +529,19 @@ object CatalogCacheManager {
                     }
                 }
             }
+
+            val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceIn(0L, 120_000L).toInt()
+            val ptNegCount = ptNegativeInsertedSinceRefresh.getAndSet(0)
+            val degradedCount = degradedShelvesSavedSinceRefresh.getAndSet(0)
+            TelemetryReporter.recordEvent(
+                "catalog_refresh",
+                JSONObject().apply {
+                    put("cacheHit", hadDiskCacheHit)
+                    put("ptNegativeInserted", ptNegCount)
+                    put("degradedShelvesSaved", degradedCount)
+                    put("durationMs", elapsedMs)
+                }
+            )
         } finally {
             refreshMutex.unlock()
         }

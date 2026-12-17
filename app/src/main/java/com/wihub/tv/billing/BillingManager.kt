@@ -10,7 +10,10 @@ import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WiHubConfig
 import com.wihub.tv.data.WiHubConfigStore
 import com.wihub.tv.iptv.IptvRepository
+import com.wihub.tv.telemetry.EventThrottleGuard
+import com.wihub.tv.telemetry.TelemetryReporter
 import java.net.URI
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +36,8 @@ import kotlinx.coroutines.sync.withLock
 object BillingManager {
 
     private const val SYNC_THROTTLE_MS = 6L * 60L * 60L * 1000L // 6 hours
+    private val clockRollbackThrottle = EventThrottleGuard(30L * 60L * 1000L)
+    private val offlineExpiredThrottle = EventThrottleGuard(30L * 60L * 1000L)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
@@ -156,13 +161,39 @@ object BillingManager {
         }
 
         val nowMs = System.currentTimeMillis()
+        val lastServerMs = store.lastVerifiedServerTimeMs
+        LicenseVerifier.detectClockRollback(
+            nowMs = nowMs,
+            lastVerifiedServerTimeMs = lastServerMs,
+            issuedAtMs = payload.issuedAtMs
+        )?.let { rollback ->
+            if (clockRollbackThrottle.tryAcquire("clock_rollback", nowMs)) {
+                TelemetryReporter.recordEvent(
+                    "clock_rollback",
+                    JSONObject().apply {
+                        put("rollbackDeltaMs", rollback.rollbackDeltaMs)
+                        put("rollbackMinutes", rollback.rollbackMinutes)
+                        put("referenceSource", rollback.referenceSource)
+                    }
+                )
+            }
+        }
         val snap = LicenseVerifier.evaluatePayload(
             payload = payload,
             nowMs = nowMs,
-            lastVerifiedServerTimeMs = store.lastVerifiedServerTimeMs,
+            lastVerifiedServerTimeMs = lastServerMs,
             economy = store.loadCachedEconomy(),
             lastSyncedAtMs = store.lastSyncedAtMs
         )
+        if (snap.isOfflineExpired && offlineExpiredThrottle.tryAcquire("offline_expired", nowMs)) {
+            TelemetryReporter.recordEvent(
+                "license_offline_expired",
+                JSONObject().apply {
+                    put("state", snap.state.name)
+                    put("offlineValidUntilMs", payload.offlineValidUntilMs)
+                }
+            )
+        }
         _snapshot.value = snap
         return snap
     }

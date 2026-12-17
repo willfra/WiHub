@@ -3,23 +3,33 @@ import Link from "next/link";
 const SECTIONS = [
   {
     num: "01",
-    title: "Coleta mínima de dados",
-    body: "Armazenamos apenas o essencial para operar sua conta e liberar até 3 TVs: seu endereço de e-mail, nome opcional (quando autenticado via Google) e um hash criptográfico irreversível (SHA-256) do identificador do aparelho para evitar duplicidade do teste gratuito.",
+    title: "Conta e identificação de dispositivos",
+    body: "Para operar sua conta e liberar até 3 TVs simultâneas, armazenamos seu endereço de e-mail, nome opcional (quando autenticado via Google), metadados básicos do aparelho (modelo, versão do aplicativo e data do último acesso) e um hash criptográfico irreversível (SHA-256) do identificador da TV para evitar duplicidade do teste gratuito.",
   },
   {
     num: "02",
-    title: "Uso agregado e transparência",
-    body: "Para exibir o resumo mensal de economia na sua própria conta, sincronizamos apenas três contadores agregados dos últimos 30 dias (quantidade de títulos, minutos totais e sessões de TV ao vivo). Não comercializamos nem compartilhamos dados pessoais com terceiros.",
+    title: "Sincronização em nuvem entre suas TVs",
+    body: "Para que você possa continuar de onde parou em qualquer TV vinculada à sua conta, sincronizamos seu progresso de reprodução, favoritos, lista de assistir depois, lembretes de estreias, preferências de interface/clima e fontes cadastradas. Quando você envia uma foto própria como papel de parede pelo celular, o arquivo fica armazenado apenas de forma temporária até ser entregue à TV (ou expirado automaticamente em até 7 dias).",
   },
   {
     num: "03",
-    title: "Segurança em pagamentos",
-    body: "Transações via PIX e Cartão de Crédito são processadas diretamente pelo provedor homologado (Mercado Pago). Dados sensíveis de cartão e CVV são tokenizados no navegador e jamais são armazenados nos servidores do WiHub.",
+    title: "Diagnósticos técnicos 100% first-party",
+    body: "Para manter o aplicativo rápido até em Smart TVs de 1 GB de RAM, identificar travamentos, falhas de reprodução e títulos sem fontes disponíveis, coletamos diagnósticos técnicos diretamente em nossos próprios servidores — sem SDKs de publicidade nem rastreadores de terceiros. URLs privadas de listas IPTV ou add-ons pessoais nunca são enviadas: apenas nomes de domínio públicos (ou o marcador anônimo custom_host) são registrados. Você pode desativar o envio de diagnósticos a qualquer momento em Ajustes na sua TV.",
   },
   {
     num: "04",
-    title: "Sessões e cookies essenciais",
-    body: "Utilizamos exclusivamente um cookie estritamente necessário (HttpOnly) para manter sua sessão autenticada no navegador, sem scripts publicitários ou rastreadores de marketing de terceiros (em conformidade com a LGPD).",
+    title: "Segurança em pagamentos",
+    body: "Transações via PIX e Cartão de Crédito são processadas diretamente pelo provedor homologado (Mercado Pago). Dados sensíveis de cartão e CVV são tokenizados no navegador e jamais são armazenados nos servidores do WiHub. Mantemos apenas registros transacionais necessários para validar o período ativo e cumprir obrigações fiscais/auditoria.",
+  },
+  {
+    num: "05",
+    title: "Sessões, cookies essenciais e retenção",
+    body: "Utilizamos exclusivamente um cookie estritamente necessário (HttpOnly) para manter sua sessão autenticada no navegador, sem scripts publicitários ou rastreadores de marketing de terceiros. Logs técnicos brutos de diagnóstico e telemetria são expurgados automaticamente após 60 dias (90 dias para relatórios de crash), preservando-se apenas métricas estatísticas agregadas e anônimas.",
+  },
+  {
+    num: "06",
+    title: "Seus direitos (LGPD) e contato",
+    body: "Não comercializamos nem compartilhamos seus dados pessoais com terceiros. Em conformidade com a Lei Geral de Proteção de Dados (Lei nº 13.709/2018), você pode solicitar acesso, correção, revogação de dispositivos ou exclusão definitiva da sua conta e dos dados sincronizados pelo e-mail privacidade@wihub.app.",
   },
 ];
 
@@ -33,6 +43,9 @@ export default function PrivacidadePage() {
             <span>Legal · LGPD</span>
           </div>
           <h1 className="wihub-heading text-[32px] font-bold text-[#f7f5ea]">Privacidade</h1>
+          <p className="text-[12.5px] leading-relaxed text-[#f7f5ea]/48">
+            Transparência sobre sincronização em nuvem, diagnósticos técnicos first-party e retenção de dados.
+          </p>
           <nav className="pt-2 flex flex-col gap-2 text-[13.5px]">
             <Link href="/termos" className="text-[#f7f5ea]/52 hover:text-[#f7f5ea]">
               Termos de Uso

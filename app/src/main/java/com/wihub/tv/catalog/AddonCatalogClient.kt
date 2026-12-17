@@ -3,6 +3,7 @@ package com.wihub.tv.catalog
 import com.wihub.tv.data.AddonConfig
 import com.wihub.tv.network.NetworkModule
 import com.wihub.tv.network.NetworkModule.awaitString
+import com.wihub.tv.telemetry.TelemetryReporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -50,8 +51,32 @@ class AddonCatalogClient {
         limit: Int = 18
     ): List<MediaItemSummary> = withContext(Dispatchers.IO) {
         val url = endpointUrl(manifestUrl, "catalog/$type/$catalogId.json")
-        val body = getJson(url) ?: return@withContext emptyList()
-        CatalogAggregator.deduplicate(parseCatalogJson(body, type, manifestUrl)).take(limit)
+        val isCustom = TelemetryReporter.isCustomAddonUrl(manifestUrl)
+        val t0 = System.currentTimeMillis()
+        val body = getJson(url)
+        val latency = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(0)
+        if (body == null) {
+            TelemetryReporter.recordSourceHealth(
+                kind = "addon_catalog",
+                rawTargetHost = manifestUrl,
+                ok = false,
+                latencyMs = latency,
+                errorKind = if (latency >= 6_500) "timeout" else "http_or_io",
+                itemsCount = 0,
+                isUserCustomHost = isCustom
+            )
+            return@withContext emptyList()
+        }
+        val items = CatalogAggregator.deduplicate(parseCatalogJson(body, type, manifestUrl)).take(limit)
+        TelemetryReporter.recordSourceHealth(
+            kind = "addon_catalog",
+            rawTargetHost = manifestUrl,
+            ok = true,
+            latencyMs = latency,
+            itemsCount = items.size,
+            isUserCustomHost = isCustom
+        )
+        items
     }
 
     suspend fun fetchGenreCatalog(
@@ -353,23 +378,53 @@ class AddonCatalogClient {
         }
     }
 
+    data class StreamFetchDiagnostics(
+        val streams: List<ResolvedStream>,
+        val addonsTried: List<String> = emptyList(),
+        val rawTotalCount: Int = 0,
+        val httpCount: Int = 0,
+        val torrentOnlyCount: Int = 0,
+        val hadTimeout: Boolean = false,
+        val resolveDurationMs: Long = 0L
+    )
+
     suspend fun fetchStreamsFromAddons(
         addons: List<AddonConfig>,
         type: String,
         mediaId: String,
         preferredSourceManifestUrl: String = ""
-    ): List<ResolvedStream> = coroutineScope {
+    ): List<ResolvedStream> = fetchStreamsFromAddonsWithDiagnostics(
+        addons = addons,
+        type = type,
+        mediaId = mediaId,
+        preferredSourceManifestUrl = preferredSourceManifestUrl
+    ).streams
+
+    suspend fun fetchStreamsFromAddonsWithDiagnostics(
+        addons: List<AddonConfig>,
+        type: String,
+        mediaId: String,
+        preferredSourceManifestUrl: String = ""
+    ): StreamFetchDiagnostics = coroutineScope {
+        val totalStartMs = System.currentTimeMillis()
         // Proprietary non-IMDb ID (e.g. Iracemaflix xtream-movie-source-...) queries its own origin add-on directly
         val isProprietaryIracemaId = !mediaId.startsWith("tt", ignoreCase = true) &&
             (mediaId.contains("xtream", ignoreCase = true) || mediaId.contains("iracema", ignoreCase = true))
 
         if (isProprietaryIracemaId) {
             val targetManifest = preferredSourceManifestUrl.ifBlank { IRACEMAFLIX_MANIFEST }
+            val isCustom = TelemetryReporter.isCustomAddonUrl(targetManifest)
+            val safeHost = TelemetryReporter.sanitizeHost(targetManifest, isUserCustom = isCustom)
             val base = baseUrl(targetManifest)
             val url = endpointUrl(targetManifest, "stream/$type/$mediaId.json")
+            val t0 = System.currentTimeMillis()
+            var timedOut = false
             val body = withContext(Dispatchers.IO) {
-                withTimeoutOrNull(18_000L) { getJson(url, forceNetwork = true) }
+                val r = withTimeoutOrNull(18_000L) { getJson(url, forceNetwork = true) }
+                if (r == null && System.currentTimeMillis() - t0 >= 17_500L) timedOut = true
+                r
             }
+            val latency = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(0)
             if (body != null) {
                 val addonName = addons.firstOrNull {
                     baseUrl(it.manifestUrl) == base
@@ -378,9 +433,42 @@ class AddonCatalogClient {
                 } else {
                     base.substringAfter("://").substringBefore("/")
                 }
-                return@coroutineScope parseStreamsJson(body, addonName)
+                val parsed = parseStreamsJson(body, addonName)
+                val httpCnt = parsed.count { it.isDirectHttp }
+                val torrentCnt = parsed.count { !it.isDirectHttp && !it.infoHash.isNullOrBlank() }
+                TelemetryReporter.recordSourceHealth(
+                    kind = "addon_stream",
+                    rawTargetHost = targetManifest,
+                    ok = true,
+                    latencyMs = latency,
+                    itemsCount = httpCnt,
+                    isUserCustomHost = isCustom
+                )
+                return@coroutineScope StreamFetchDiagnostics(
+                    streams = parsed,
+                    addonsTried = listOf(safeHost).filter { it.isNotEmpty() },
+                    rawTotalCount = parsed.size,
+                    httpCount = httpCnt,
+                    torrentOnlyCount = torrentCnt,
+                    hadTimeout = false,
+                    resolveDurationMs = System.currentTimeMillis() - totalStartMs
+                )
             }
-            return@coroutineScope emptyList()
+            TelemetryReporter.recordSourceHealth(
+                kind = "addon_stream",
+                rawTargetHost = targetManifest,
+                ok = false,
+                latencyMs = latency,
+                errorKind = if (timedOut) "timeout" else "http_or_io",
+                itemsCount = 0,
+                isUserCustomHost = isCustom
+            )
+            return@coroutineScope StreamFetchDiagnostics(
+                streams = emptyList(),
+                addonsTried = listOf(safeHost).filter { it.isNotEmpty() },
+                hadTimeout = timedOut,
+                resolveDurationMs = System.currentTimeMillis() - totalStartMs
+            )
         }
 
         val preferredBase = preferredSourceManifestUrl.takeIf { it.isNotBlank() }?.let { baseUrl(it) }
@@ -397,17 +485,52 @@ class AddonCatalogClient {
             filtered
         }
 
+        data class AddonStreamResult(
+            val safeHost: String,
+            val streams: List<ResolvedStream>,
+            val timedOut: Boolean
+        )
+
         val deferreds = candidates.map { addon ->
             async(Dispatchers.IO) {
+                val isCustom = TelemetryReporter.isCustomAddonUrl(addon.manifestUrl)
+                val safeHost = TelemetryReporter.sanitizeHost(addon.manifestUrl, isUserCustom = isCustom)
                 val url = endpointUrl(addon.manifestUrl, "stream/$type/$mediaId.json")
+                val t0 = System.currentTimeMillis()
                 val body = withTimeoutOrNull(18_000L) {
                     getJson(url, forceNetwork = true)
-                } ?: return@async emptyList()
-                parseStreamsJson(body, addon.name)
+                }
+                val latency = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(0)
+                if (body == null) {
+                    val timedOut = latency >= 17_500
+                    TelemetryReporter.recordSourceHealth(
+                        kind = "addon_stream",
+                        rawTargetHost = addon.manifestUrl,
+                        ok = false,
+                        latencyMs = latency,
+                        errorKind = if (timedOut) "timeout" else "http_or_io",
+                        itemsCount = 0,
+                        isUserCustomHost = isCustom
+                    )
+                    return@async AddonStreamResult(safeHost, emptyList(), timedOut)
+                }
+                val parsed = parseStreamsJson(body, addon.name)
+                val isInvalidJson = parsed.isEmpty() && !body.trimStart().startsWith("{")
+                TelemetryReporter.recordSourceHealth(
+                    kind = "addon_stream",
+                    rawTargetHost = addon.manifestUrl,
+                    ok = !isInvalidJson,
+                    latencyMs = latency,
+                    errorKind = if (isInvalidJson) "non_json_payload" else null,
+                    itemsCount = parsed.count { it.isDirectHttp },
+                    isUserCustomHost = isCustom
+                )
+                AddonStreamResult(safeHost, parsed, timedOut = false)
             }
         }
 
-        val all = deferreds.awaitAll().flatten()
+        val perAddon = deferreds.awaitAll()
+        val all = perAddon.flatMap { it.streams }
         val dedup = LinkedHashMap<String, ResolvedStream>()
         all.forEach { s ->
             val key = s.directHttpUrl ?: s.infoHash ?: s.title
@@ -416,10 +539,19 @@ class AddonCatalogClient {
                 dedup[key] = s
             }
         }
-        dedup.values.sortedWith(
+        val sorted = dedup.values.sortedWith(
             compareByDescending<ResolvedStream> { it.isDirectHttp }
                 .thenBy { it.isCam }
                 .thenByDescending { it.title.contains("dublado", ignoreCase = true) }
+        )
+        StreamFetchDiagnostics(
+            streams = sorted,
+            addonsTried = perAddon.map { it.safeHost }.filter { it.isNotEmpty() }.distinct(),
+            rawTotalCount = sorted.size,
+            httpCount = sorted.count { it.isDirectHttp },
+            torrentOnlyCount = sorted.count { !it.isDirectHttp && !it.infoHash.isNullOrBlank() },
+            hadTimeout = perAddon.any { it.timedOut },
+            resolveDurationMs = System.currentTimeMillis() - totalStartMs
         )
     }
 
@@ -430,8 +562,29 @@ class AddonCatalogClient {
         val cleanId = mediaId.trim()
         if (cleanId.isEmpty() || !cleanId.startsWith("tt", ignoreCase = true)) return@withContext emptyList()
         val url = "$OPENSUBTITLES_BASE/subtitles/$type/$cleanId.json"
-        val body = getJson(url) ?: return@withContext emptyList()
-        parseSubtitlesJson(body)
+        val t0 = System.currentTimeMillis()
+        val body = getJson(url)
+        val latency = (System.currentTimeMillis() - t0).toInt().coerceAtLeast(0)
+        if (body == null) {
+            TelemetryReporter.recordSourceHealth(
+                kind = "subtitles",
+                rawTargetHost = OPENSUBTITLES_BASE,
+                ok = false,
+                latencyMs = latency,
+                errorKind = "http_or_io",
+                itemsCount = 0
+            )
+            return@withContext emptyList()
+        }
+        val parsed = parseSubtitlesJson(body)
+        TelemetryReporter.recordSourceHealth(
+            kind = "subtitles",
+            rawTargetHost = OPENSUBTITLES_BASE,
+            ok = true,
+            latencyMs = latency,
+            itemsCount = parsed.size
+        )
+        parsed
     }
 
     private suspend fun getJson(url: String, forceNetwork: Boolean = false): String? {

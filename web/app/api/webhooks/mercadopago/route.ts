@@ -3,18 +3,38 @@ import { NextResponse } from "next/server";
 import { getSql } from "@/lib/db";
 import { grantPaymentIfNotGranted } from "@/lib/payments/grant";
 import { paymentProvider, verifyMercadoPagoWebhookSignature } from "@/lib/payments/mercadopago";
+import { recordWebhookEvent } from "@/lib/auditEvents";
 
 export async function POST(req: Request) {
+  let eventType = "";
+  let dataId = "";
+  let body: {
+    type?: string;
+    action?: string;
+    data?: { id?: string | number };
+  } = {};
+
   try {
     const url = new URL(req.url);
-    const body = (await req.json().catch(() => ({}))) as {
+    body = (await req.json().catch(() => ({}))) as {
       type?: string;
       action?: string;
       data?: { id?: string | number };
     };
 
-    const dataId = String(url.searchParams.get("data.id") ?? body.data?.id ?? "").trim();
+    dataId = String(url.searchParams.get("data.id") ?? body.data?.id ?? "").trim();
+    eventType = String(body.type ?? url.searchParams.get("type") ?? "").toLowerCase();
+
     if (!dataId) {
+      await recordWebhookEvent({
+        provider: "mercadopago",
+        eventType,
+        externalId: "",
+        signatureValid: true,
+        httpStatus: 200,
+        outcome: "ignored_missing_data_id",
+        payload: { action: body.action ?? null, type: eventType },
+      });
       return NextResponse.json({ ok: true, ignored: true });
     }
 
@@ -27,12 +47,30 @@ export async function POST(req: Request) {
         secret: webhookSecret,
       });
       if (!valid) {
+        await recordWebhookEvent({
+          provider: "mercadopago",
+          eventType,
+          externalId: dataId,
+          signatureValid: false,
+          httpStatus: 401,
+          outcome: "invalid_signature",
+          errorMessage: "Assinatura x-signature inválida",
+          payload: { action: body.action ?? null, type: eventType },
+        });
         return NextResponse.json({ error: "Assinatura inválida." }, { status: 401 });
       }
     }
 
-    const eventType = String(body.type ?? url.searchParams.get("type") ?? "").toLowerCase();
     if (eventType && eventType !== "payment" && !eventType.includes("payment")) {
+      await recordWebhookEvent({
+        provider: "mercadopago",
+        eventType,
+        externalId: dataId,
+        signatureValid: true,
+        httpStatus: 200,
+        outcome: "ignored_event_type",
+        payload: { action: body.action ?? null, type: eventType },
+      });
       return NextResponse.json({ ok: true, ignored: eventType });
     }
 
@@ -45,11 +83,21 @@ export async function POST(req: Request) {
       LIMIT 1
     `;
     if (rows.length === 0) {
+      await recordWebhookEvent({
+        provider: "mercadopago",
+        eventType: eventType || "payment",
+        externalId: dataId,
+        signatureValid: true,
+        httpStatus: 200,
+        outcome: "unmatched",
+        payload: { liveStatus: live.status, externalReference: live.externalReference },
+      });
       return NextResponse.json({ ok: true, unmatched: true });
     }
 
     const matched = rows[0];
     let paymentId = matched.id as string;
+    let isRenewal = false;
 
     // Monthly renewal charge for an existing recurring subscription: create an idempotent payment row per charge id
     if (
@@ -57,6 +105,7 @@ export async function POST(req: Request) {
       String(matched.provider_payment_id) !== dataId &&
       live.status === "approved"
     ) {
+      isRenewal = true;
       const existingCharge = await sql`
         SELECT id FROM payments WHERE provider_payment_id = ${dataId} LIMIT 1
       `;
@@ -82,15 +131,42 @@ export async function POST(req: Request) {
       }
     }
 
+    let outcome = `status_${live.status}`;
     if (live.status === "approved") {
-      await grantPaymentIfNotGranted(paymentId);
+      const grantRes = await grantPaymentIfNotGranted(paymentId);
+      outcome = grantRes.granted
+        ? isRenewal
+          ? "granted_renewal"
+          : "granted"
+        : "already_granted";
     } else if (live.status === "rejected" || live.status === "refunded") {
       await sql`UPDATE payments SET status = ${live.status} WHERE id = ${paymentId}`;
+      outcome = `marked_${live.status}`;
     }
+
+    await recordWebhookEvent({
+      provider: "mercadopago",
+      eventType: eventType || "payment",
+      externalId: dataId,
+      signatureValid: true,
+      httpStatus: 200,
+      outcome,
+      payload: { paymentId, liveStatus: live.status, isRenewal, amountCents: live.amountCents },
+    });
 
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("[webhooks/mercadopago]", err);
+    await recordWebhookEvent({
+      provider: "mercadopago",
+      eventType: eventType || "payment",
+      externalId: dataId,
+      signatureValid: true,
+      httpStatus: 500,
+      outcome: "error",
+      errorMessage: err instanceof Error ? err.message : "Erro interno no webhook",
+      payload: { action: body.action ?? null },
+    });
     return NextResponse.json({ error: "Erro no processamento do webhook." }, { status: 500 });
   }
 }

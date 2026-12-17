@@ -14,13 +14,26 @@ data class LiveChannel(
     val streamUrl: String,
     val isFavorite: Boolean = false,
     val backupUrls: List<String> = emptyList(),
-    val httpHeaders: Map<String, String> = emptyMap()
+    val httpHeaders: Map<String, String> = emptyMap(),
+    val backupHeaders: Map<String, Map<String, String>> = emptyMap(),
+    val sourcePlaylistUrl: String = ""
 ) {
     fun allStreamUrls(): List<String> {
         val list = ArrayList<String>(1 + backupUrls.size)
         if (streamUrl.isNotBlank()) list.add(streamUrl)
         backupUrls.forEach { if (it.isNotBlank() && it !in list) list.add(it) }
         return list
+    }
+
+    /**
+     * Returns the specific HTTP headers bound to [url] (preserving per-backup Referer/Origin/UA),
+     * falling back to primary [httpHeaders] when [url] matches [streamUrl] or has no dedicated entry.
+     */
+    fun headersForUrl(url: String): Map<String, String> {
+        val clean = url.trim()
+        if (clean.isEmpty()) return httpHeaders
+        backupHeaders[clean]?.let { return it }
+        return if (clean == streamUrl.trim()) httpHeaders else emptyMap()
     }
 }
 

@@ -2,6 +2,7 @@ package com.wihub.tv.player
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -11,6 +12,8 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import com.wihub.tv.telemetry.EventThrottleGuard
+import com.wihub.tv.telemetry.TelemetryReporter
 import java.io.File
 
 /**
@@ -21,7 +24,9 @@ import java.io.File
 @OptIn(UnstableApi::class)
 object TrailerCache {
 
+    private const val TAG = "TrailerCache"
     private const val MAX_CACHE_BYTES = 64L * 1024L * 1024L
+    private val cacheErrorThrottle = EventThrottleGuard(5 * 60_000L)
 
     private val DM_SEC_PATH_REGEX = Regex("""/sec2\([^)]+\)/""")
 
@@ -48,6 +53,16 @@ object TrailerCache {
                 val evictor = LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES)
                 val dbProvider = StandaloneDatabaseProvider(appCtx)
                 SimpleCache(dir, evictor, dbProvider)
+            }.onFailure { err ->
+                runCatching { Log.w(TAG, "SimpleCache init failed: ${err.message}") }
+                if (cacheErrorThrottle.tryAcquire("init")) {
+                    TelemetryReporter.recordSourceHealth(
+                        kind = "trailer",
+                        rawTargetHost = "trailer_cache",
+                        ok = false,
+                        errorKind = "cache_init_${err.javaClass.simpleName}".take(80)
+                    )
+                }
             }.getOrNull()
             cacheInstance = created
             return created
@@ -81,7 +96,17 @@ object TrailerCache {
         val cache = cacheInstance ?: return
         if (rawUrl.isBlank()) return
         val key = normalizeCacheKey(rawUrl)
-        runCatching { cache.removeResource(key) }
+        runCatching { cache.removeResource(key) }.onFailure { err ->
+            runCatching { Log.w(TAG, "SimpleCache evict failed: ${err.message}") }
+            if (cacheErrorThrottle.tryAcquire("evict")) {
+                TelemetryReporter.recordSourceHealth(
+                    kind = "trailer",
+                    rawTargetHost = "trailer_cache",
+                    ok = false,
+                    errorKind = "cache_evict_${err.javaClass.simpleName}".take(80)
+                )
+            }
+        }
     }
 
     /**

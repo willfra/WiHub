@@ -230,7 +230,16 @@ data class RemoteConfigResponse(
     val config: RemoteAccountConfig? = null,
     val updatedAt: String? = null,
     val deviceWallpaper: RemoteDeviceWallpaperMeta? = null,
+    val remoteRules: com.wihub.tv.data.RemoteRules? = null,
     val revoked: Boolean = false
+)
+
+data class TelemetryBatchResult(
+    val ok: Boolean = false,
+    val accepted: Int = 0,
+    val revoked: Boolean = false,
+    val rateLimited: Boolean = false,
+    val retryAfterSec: Int? = null
 )
 
 data class PendingWallpaperDownload(

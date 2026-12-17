@@ -15,6 +15,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.media.tv.TvInputInfo
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -72,6 +73,9 @@ import com.wihub.tv.data.WiHubConfig
 import com.wihub.tv.data.WiHubConfigStore
 import com.wihub.tv.iptv.IptvRepository
 import com.wihub.tv.player.PlayerActivity
+import com.wihub.tv.telemetry.ColdStartTracker
+import com.wihub.tv.telemetry.PosterFailureAggregator
+import com.wihub.tv.telemetry.TelemetryReporter
 import com.wihub.tv.ui.SettingsActivity
 import com.wihub.tv.ui.AlignedTvLinearLayoutManager
 import com.wihub.tv.ui.AllAppsActivity
@@ -372,6 +376,7 @@ class MainActivity : WiHubBaseActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ColdStartTracker.processInstance.markProcessStart(SystemClock.elapsedRealtime())
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_home)
 
@@ -512,6 +517,8 @@ class MainActivity : WiHubBaseActivity() {
         if (!isChangingConfigurations) {
             wallpaperView.setImageDrawable(null)
             loadedWallpaperKey = null
+            PosterFailureAggregator.shared.flushIfPending()
+            TelemetryReporter.flushAsync(force = false)
         }
         super.onStop()
     }
@@ -1172,7 +1179,7 @@ class MainActivity : WiHubBaseActivity() {
             view = watchNowCard,
             onClick = {
                 if (!BillingManager.ensureStreamingAccess(this)) return@attachLongPressOk
-                latestWatchLaterItem?.let { MediaDetailActivity.launch(this, it) }
+                latestWatchLaterItem?.let { MediaDetailActivity.launch(this, it, originSurface = "watch_now") }
             },
             onLongClick = { v -> latestWatchLaterItem?.let { mediaActions.showForMedia(it, v) } }
         )
@@ -1261,7 +1268,7 @@ class MainActivity : WiHubBaseActivity() {
         btnHeroDetails.setOnClickListener {
             if (!BillingManager.ensureStreamingAccess(this)) return@setOnClickListener
             inlineTrailers.releaseAll()
-            featuredMedia?.let { MediaDetailActivity.launch(this, it) }
+            featuredMedia?.let { MediaDetailActivity.launch(this, it, originSurface = "home_hero") }
         }
     }
 
@@ -2038,7 +2045,7 @@ class MainActivity : WiHubBaseActivity() {
                 )
             } else {
                 inlineTrailers.releaseAll()
-                MediaDetailActivity.launch(this, summary)
+                MediaDetailActivity.launch(this, summary, originSurface = "home_shelf")
             }
         }
         val onPosterCardFocus: (MediaItemSummary, View, Boolean) -> Unit = { summary, cardView, hasFocus ->
@@ -2070,7 +2077,7 @@ class MainActivity : WiHubBaseActivity() {
         }
 
         popularAdapter = PosterCatalogAdapter(
-            onClick = { summary -> MediaDetailActivity.launch(this, summary) },
+            onClick = { summary -> MediaDetailActivity.launch(this, summary, originSurface = "home_shelf") },
             onLongClick = onPosterLongClick,
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
@@ -2078,7 +2085,7 @@ class MainActivity : WiHubBaseActivity() {
         configurePosterShelf(popularRecycler, popularAdapter)
 
         seriesAdapter = PosterCatalogAdapter(
-            onClick = { summary -> MediaDetailActivity.launch(this, summary) },
+            onClick = { summary -> MediaDetailActivity.launch(this, summary, originSurface = "home_shelf") },
             onLongClick = onPosterLongClick,
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
@@ -2086,7 +2093,7 @@ class MainActivity : WiHubBaseActivity() {
         configurePosterShelf(seriesRecycler, seriesAdapter)
 
         recommendedAdapter = PosterCatalogAdapter(
-            onClick = { summary -> MediaDetailActivity.launch(this, summary) },
+            onClick = { summary -> MediaDetailActivity.launch(this, summary, originSurface = "home_shelf") },
             onLongClick = onPosterLongClick,
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
@@ -2095,7 +2102,7 @@ class MainActivity : WiHubBaseActivity() {
 
         yearReleasesAdapter = PosterCatalogAdapter(
             showRankBadges = true,
-            onClick = { summary -> MediaDetailActivity.launch(this, summary) },
+            onClick = { summary -> MediaDetailActivity.launch(this, summary, originSurface = "home_shelf") },
             onLongClick = onPosterLongClick,
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
@@ -2103,7 +2110,7 @@ class MainActivity : WiHubBaseActivity() {
         configurePosterShelf(yearReleasesRecycler, yearReleasesAdapter)
 
         upcomingAdapter = PosterCatalogAdapter(
-            onClick = { summary -> MediaDetailActivity.launch(this, summary) },
+            onClick = { summary -> MediaDetailActivity.launch(this, summary, originSurface = "home_shelf") },
             onLongClick = onPosterLongClick,
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
@@ -2111,7 +2118,7 @@ class MainActivity : WiHubBaseActivity() {
         configurePosterShelf(upcomingRecycler, upcomingAdapter)
 
         topRatedAdapter = PosterCatalogAdapter(
-            onClick = { summary -> MediaDetailActivity.launch(this, summary) },
+            onClick = { summary -> MediaDetailActivity.launch(this, summary, originSurface = "home_shelf") },
             onLongClick = onPosterLongClick,
             onCardClick = onPosterCardClick,
             onCardFocusChanged = onPosterCardFocus
@@ -2163,6 +2170,7 @@ class MainActivity : WiHubBaseActivity() {
 
             loadWallpaperIfNeeded(cfg)
             readyWallpaper = true
+            ColdStartTracker.processInstance.markWallpaperReady(SystemClock.elapsedRealtime())
 
             val hiddenSet = cfg.hiddenPackages.toSet()
             val userHiddenSet = cfg.userHiddenApps.toSet()
@@ -2210,6 +2218,7 @@ class MainActivity : WiHubBaseActivity() {
                 // Wait until appsRecycler actually measures & draws its cards before releasing splash
                 appsRecycler.doOnPreDraw {
                     readyAppsLaidOut = true
+                    ColdStartTracker.processInstance.markAppsReady(SystemClock.elapsedRealtime())
                     checkSplashReadiness()
                 }
             }
@@ -2227,6 +2236,7 @@ class MainActivity : WiHubBaseActivity() {
             launch {
                 withTimeoutOrNull(2800L) { loadWeather(cfg) }
                 readyWeather = true
+                ColdStartTracker.processInstance.markWeatherReady(SystemClock.elapsedRealtime())
                 checkSplashReadiness()
             }
 
@@ -2236,6 +2246,7 @@ class MainActivity : WiHubBaseActivity() {
                     lastWatchDataVersion = watchVer
                     refreshContinueRow()
                     readyContinue = true
+                    ColdStartTracker.processInstance.markContinueReady(SystemClock.elapsedRealtime())
                     checkSplashReadiness()
                 }
             } else if (watchVer != lastBadgeDataVersion) {
@@ -2287,6 +2298,7 @@ class MainActivity : WiHubBaseActivity() {
                     lastWatchDataVersion = version
                     refreshContinueRow()
                     readyContinue = true
+                    ColdStartTracker.processInstance.markContinueReady(SystemClock.elapsedRealtime())
                     checkSplashReadiness()
                 }
             }
@@ -2442,6 +2454,7 @@ class MainActivity : WiHubBaseActivity() {
         snap.hero?.let { bindHero(it) }
         if (snap.isNotEmpty()) {
             readyCatalog = true
+            ColdStartTracker.processInstance.markCatalogReady(SystemClock.elapsedRealtime())
             checkSplashReadiness()
         }
 
@@ -2619,7 +2632,7 @@ class MainActivity : WiHubBaseActivity() {
     private fun playFeaturedDirectOrDetails() {
         val hero = featuredMedia ?: return
         if (hero.type == "series" || hero.isUpcoming()) {
-            MediaDetailActivity.launch(this, hero)
+            MediaDetailActivity.launch(this, hero, originSurface = "home_hero")
             return
         }
         toast("Abrindo ${hero.name} via FenixFlix...")
@@ -2656,10 +2669,11 @@ class MainActivity : WiHubBaseActivity() {
                     initialStreamIndex = 0,
                     streamsPreloaded = true,
                     httpHeaders = direct.httpHeaders,
-                    sourceManifestUrl = hero.sourceManifestUrl
+                    sourceManifestUrl = hero.sourceManifestUrl,
+                    originSurface = "home_hero"
                 )
             } else {
-                MediaDetailActivity.launch(this@MainActivity, hero)
+                MediaDetailActivity.launch(this@MainActivity, hero, originSurface = "home_hero")
             }
         }
     }
@@ -2890,6 +2904,9 @@ class MainActivity : WiHubBaseActivity() {
         readyContinue = false
         readyWeather = false
         readyCatalog = CatalogCacheManager.homeFlow.value?.isNotEmpty() == true
+        if (readyCatalog) {
+            ColdStartTracker.processInstance.markCatalogReady(SystemClock.elapsedRealtime())
+        }
 
         launchSplashOverlay.visibility = View.VISIBLE
         launchSplashOverlay.alpha = 1f
@@ -2935,7 +2952,7 @@ class MainActivity : WiHubBaseActivity() {
                 delay(6000L)
                 if (splashActive) {
                     splashMinCycleDone = true
-                    dismissLaunchSplashWithBlur()
+                    dismissLaunchSplashWithBlur(hitSafetyCap = true)
                 }
             }
 
@@ -3044,11 +3061,25 @@ class MainActivity : WiHubBaseActivity() {
         }
     }
 
-    private fun dismissLaunchSplashWithBlur() {
+    private fun isCurrentDefaultHomeLauncher(): Boolean {
+        return runCatching {
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            val resolved = packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            resolved?.activityInfo?.packageName == packageName
+        }.getOrDefault(false)
+    }
+
+    private fun dismissLaunchSplashWithBlur(hitSafetyCap: Boolean = false) {
         if (!splashActive) return
         splashActive = false
         splashDismissedAtMs = System.currentTimeMillis()
         splashAnimJob?.cancel()
+        ColdStartTracker.processInstance.completeOnce(
+            elapsedRealtimeMs = SystemClock.elapsedRealtime(),
+            hitSafetyCap = hitSafetyCap,
+            isDefaultHomeLauncher = isCurrentDefaultHomeLauncher(),
+            lanConsolesCount = currentConfig.knownConsoles.size
+        )
 
         // Cross-dissolve through our blurred fundo acrílico bitmap + gentle expand-fade
         AcrylicBackdrop.cachedAcrylicBitmap?.let { bmp ->
@@ -3111,7 +3142,8 @@ class MainActivity : WiHubBaseActivity() {
             streamLabel = item.streamLabel,
             startPositionMs = item.positionMs,
             logoUrl = item.logoUrl,
-            sourceManifestUrl = item.sourceManifestUrl
+            sourceManifestUrl = item.sourceManifestUrl,
+            originSurface = "continue_watching"
         )
     }
 

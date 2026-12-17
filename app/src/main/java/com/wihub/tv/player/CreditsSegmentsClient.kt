@@ -2,6 +2,7 @@ package com.wihub.tv.player
 
 import com.wihub.tv.network.NetworkModule
 import com.wihub.tv.network.NetworkModule.awaitCall
+import com.wihub.tv.telemetry.TelemetryReporter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -113,6 +114,8 @@ object CreditsSegmentsClient {
                 if (startMs > 0L) return startMs
             }
             null
+        }.onFailure { err ->
+            NetworkModule.safeLogWarn(LOG_TAG, "Credits JSON parse error: ${err.message}")
         }.getOrNull()
     }
 
@@ -137,13 +140,19 @@ object CreditsSegmentsClient {
             .header("Accept", "application/json")
             .build()
 
+        val startedAtMs = System.currentTimeMillis()
+        var timedOut = false
+        var httpStatus: Int? = null
+        var errKind: String? = null
         val result: CachedEntry? = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
             try {
                 httpClient.awaitCall(request).use { resp ->
+                    httpStatus = resp.code
                     if (resp.code == 404) {
                         return@withTimeoutOrNull CachedEntry(null)
                     }
                     if (!resp.isSuccessful) {
+                        errKind = "http_${resp.code}"
                         NetworkModule.safeLogWarn(
                             LOG_TAG,
                             "Credits lookup HTTP ${resp.code} for ${query.cacheKey}"
@@ -154,10 +163,13 @@ object CreditsSegmentsClient {
                     CachedEntry(parseCreditsStartMs(body))
                 }
             } catch (tce: TimeoutCancellationException) {
+                timedOut = true
+                errKind = "timeout"
                 null
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                errKind = t.javaClass.simpleName
                 NetworkModule.safeLogWarn(
                     LOG_TAG,
                     "Credits lookup failed (${t.javaClass.simpleName}): ${t.message}"
@@ -165,12 +177,29 @@ object CreditsSegmentsClient {
                 null
             }
         }
+        val latencyMs = (System.currentTimeMillis() - startedAtMs).toInt().coerceAtLeast(0)
+        if (result == null && errKind == null) {
+            timedOut = true
+            errKind = "timeout"
+        }
+        TelemetryReporter.recordSourceHealth(
+            kind = "credits",
+            rawTargetHost = baseUrl,
+            ok = result != null,
+            latencyMs = latencyMs,
+            statusCode = httpStatus,
+            errorKind = if (result == null) errKind else null,
+            itemsCount = if (result?.creditsStartMs != null) 1 else 0
+        )
 
         if (result != null) {
             synchronized(lruCache) {
                 lruCache[key] = result
             }
             return result.creditsStartMs
+        }
+        if (timedOut) {
+            NetworkModule.safeLogWarn(LOG_TAG, "Credits lookup timeout (${REQUEST_TIMEOUT_MS}ms) for ${query.cacheKey}")
         }
         return null
     }

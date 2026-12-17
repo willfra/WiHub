@@ -11,8 +11,8 @@ android {
         applicationId = "com.wihub.tv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 33
-        versionName = "1.19.0"
+        versionCode = 34
+        versionName = "1.20.0"
     }
 
     buildTypes {

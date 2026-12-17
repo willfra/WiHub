@@ -60,9 +60,9 @@ export async function POST(req: Request) {
         INSERT INTO monthly_usage_snapshots (user_id, titles_watched_30d, minutes_watched_30d, live_sessions_30d, updated_at)
         VALUES (${userId}, ${titles30d}, ${minutes30d}, ${live30d}, NOW())
         ON CONFLICT (user_id) DO UPDATE
-        SET titles_watched_30d = GREATEST(monthly_usage_snapshots.titles_watched_30d, EXCLUDED.titles_watched_30d),
-            minutes_watched_30d = GREATEST(monthly_usage_snapshots.minutes_watched_30d, EXCLUDED.minutes_watched_30d),
-            live_sessions_30d = GREATEST(monthly_usage_snapshots.live_sessions_30d, EXCLUDED.live_sessions_30d),
+        SET titles_watched_30d = EXCLUDED.titles_watched_30d,
+            minutes_watched_30d = EXCLUDED.minutes_watched_30d,
+            live_sessions_30d = EXCLUDED.live_sessions_30d,
             updated_at = NOW()
       `;
     } else {

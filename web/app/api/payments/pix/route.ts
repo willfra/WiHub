@@ -4,6 +4,7 @@ import { getSessionUser } from "@/lib/auth";
 import { getSql } from "@/lib/db";
 import { paymentProvider } from "@/lib/payments/mercadopago";
 import { validateSupportAmount } from "@/lib/payments/provider";
+import { recordOperationalEvent, resolveUserEconomyBand } from "@/lib/auditEvents";
 
 export async function POST(req: Request) {
   try {
@@ -19,12 +20,15 @@ export async function POST(req: Request) {
     }
 
     const paymentId = crypto.randomUUID();
-    const pix = await paymentProvider.createPix({
-      amountCents,
-      payerEmail: user.email,
-      externalReference: paymentId,
-      description: `Apoio mensal WiHub (+30 dias)`,
-    });
+    const [pix, econ] = await Promise.all([
+      paymentProvider.createPix({
+        amountCents,
+        payerEmail: user.email,
+        externalReference: paymentId,
+        description: `Apoio mensal WiHub (+30 dias)`,
+      }),
+      resolveUserEconomyBand(user.id),
+    ]);
 
     const sql = getSql();
     await sql`
@@ -38,7 +42,13 @@ export async function POST(req: Request) {
         ${amountCents},
         'pending',
         30,
-        ${JSON.stringify({ isSandbox: pix.isSandbox, expiresAtIso: pix.expiresAtIso })}::jsonb
+        ${JSON.stringify({
+          isSandbox: pix.isSandbox,
+          expiresAtIso: pix.expiresAtIso,
+          economyBand: econ.economyBand,
+          titlesWatched30d: econ.titlesWatched30d,
+          minutesWatched30d: econ.minutesWatched30d,
+        })}::jsonb
       )
     `;
 
@@ -53,6 +63,12 @@ export async function POST(req: Request) {
     });
   } catch (err) {
     console.error("[payments/pix]", err);
+    void recordOperationalEvent({
+      category: "payment_api",
+      severity: "error",
+      code: "mp_create_pix_failed",
+      message: err instanceof Error ? err.message : "Erro ao gerar PIX",
+    });
     return NextResponse.json({ error: "Não foi possível gerar o PIX agora. Tente novamente." }, { status: 500 });
   }
 }

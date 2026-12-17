@@ -133,11 +133,13 @@ object WiHubAccountClient {
         baseUrl: String,
         deviceToken: String,
         accountPreferences: JSONObject? = null,
-        deviceWallpaper: JSONObject? = null
+        deviceWallpaper: JSONObject? = null,
+        diagnosticsEnabled: Boolean? = null
     ): RemoteConfigResponse? = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
             if (accountPreferences != null) put("accountPreferences", accountPreferences)
             if (deviceWallpaper != null) put("deviceWallpaper", deviceWallpaper)
+            if (diagnosticsEnabled != null) put("diagnosticsEnabled", diagnosticsEnabled)
         }
         val req = Request.Builder()
             .url("${baseUrl.trimEnd('/')}/api/tv/config")
@@ -270,6 +272,69 @@ object WiHubAccountClient {
             }
             if (statusCode !in 200..299) return@executeJson null
             parseMediaSyncResponse(body)
+        }
+    }
+
+    suspend fun sendTelemetryBatch(
+        baseUrl: String,
+        deviceToken: String,
+        appVersion: String,
+        versionCode: Int,
+        deviceName: String,
+        hardwareCaps: JSONObject?,
+        events: List<JSONObject>
+    ): TelemetryBatchResult = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("appVersion", appVersion)
+            if (versionCode > 0) put("versionCode", versionCode)
+            put("deviceName", deviceName)
+            if (hardwareCaps != null) put("hardwareCaps", hardwareCaps)
+            val arr = JSONArray()
+            events.forEach { arr.put(it) }
+            put("events", arr)
+        }
+        val req = Request.Builder()
+            .url("${baseUrl.trimEnd('/')}/api/tv/telemetry")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .header("Authorization", "Bearer $deviceToken")
+            .header("Accept", "application/json")
+            .build()
+
+        try {
+            client.awaitCall(req).use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                when (resp.code) {
+                    in 200..299 -> {
+                        val accepted = runCatching { JSONObject(raw).optInt("accepted", events.size) }
+                            .getOrDefault(events.size)
+                        TelemetryBatchResult(ok = true, accepted = accepted)
+                    }
+                    429 -> {
+                        val retryHeader = resp.header("Retry-After")?.trim()?.toIntOrNull()
+                        val retryBody = runCatching { JSONObject(raw).optInt("retryAfterSec", 0) }
+                            .getOrDefault(0)
+                            .takeIf { it > 0 }
+                        TelemetryBatchResult(
+                            ok = false,
+                            rateLimited = true,
+                            retryAfterSec = retryHeader ?: retryBody
+                        )
+                    }
+                    401 -> {
+                        val errCode = runCatching { JSONObject(raw).optString("code") }.getOrDefault("")
+                        TelemetryBatchResult(
+                            ok = false,
+                            revoked = errCode == "DEVICE_REVOKED" || errCode == "DEVICE_NOT_FOUND"
+                        )
+                    }
+                    else -> TelemetryBatchResult(ok = false)
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            NetworkModule.safeLogWarn("WiHubTelemetry", "Telemetry HTTP error: ${t.javaClass.simpleName}: ${t.message}")
+            TelemetryBatchResult(ok = false)
         }
     }
 
@@ -500,10 +565,14 @@ object WiHubAccountClient {
             null
         }
 
+        val rulesObj = obj.optJSONObject("remoteRules")
+        val parsedRules = if (rulesObj != null) com.wihub.tv.data.RemoteRules.fromJson(rulesObj) else null
+
         RemoteConfigResponse(
             config = parsedCfg,
             updatedAt = obj.optString("updatedAt").trim().ifEmpty { null }?.takeUnless { it == "null" },
             deviceWallpaper = dwMeta,
+            remoteRules = parsedRules,
             revoked = false
         )
     }.getOrNull()

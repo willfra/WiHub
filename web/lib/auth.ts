@@ -1,11 +1,18 @@
 import { cookies } from "next/headers";
 import { getSql } from "./db";
 import { generateOtp6, randomTokenHex, sha256Hex, timingSafeEqualHex } from "./crypto";
+import { recordOperationalEvent } from "./auditEvents";
 
 export const SESSION_COOKIE_NAME = "wihub_session";
 const SESSION_TTL_DAYS = 30;
 const OTP_TTL_MINUTES = 10;
 const OTP_MAX_ATTEMPTS = 5;
+const HANDOFF_TTL_MS = 20 * 60 * 1000;
+const HANDOFF_REUSE_MIN_REMAINING_MS = 5 * 60 * 1000;
+
+// Per-instance cache of recently issued handoff tokens so 4s paywall polling reuses
+// an unconsumed token with >5min remaining without unnecessary Neon writes.
+const recentHandoffTokens = new Map<string, { raw: string; hash: string; expiresAtMs: number }>();
 
 export interface AuthUser {
   id: string;
@@ -154,6 +161,7 @@ export async function consumeSupportHandoffToken(rawToken: string): Promise<Auth
   `;
   if (rows.length === 0) return null;
   const userId = rows[0].user_id as string;
+  recentHandoffTokens.delete(userId);
   const uRows = await sql`
     SELECT id, email, name, is_exempt, trial_used FROM users WHERE id = ${userId} LIMIT 1
   `;
@@ -171,12 +179,52 @@ export async function consumeSupportHandoffToken(rawToken: string): Promise<Auth
 
 export async function issueSupportHandoffToken(userId: string): Promise<string> {
   const sql = getSql();
+  const nowMs = Date.now();
+
+  // Reuse an unconsumed token for the same user when >5 minutes remain, avoiding DB writes during 4s polling
+  const cached = recentHandoffTokens.get(userId);
+  if (cached && cached.expiresAtMs - nowMs > HANDOFF_REUSE_MIN_REMAINING_MS) {
+    const stillValid = await sql`
+      SELECT 1 FROM support_handoff_tokens
+      WHERE token_hash = ${cached.hash}
+        AND consumed_at IS NULL
+        AND expires_at > NOW() + INTERVAL '5 minutes'
+      LIMIT 1
+    `;
+    if (stillValid.length > 0) {
+      return cached.raw;
+    }
+    recentHandoffTokens.delete(userId);
+  }
+
   const raw = randomTokenHex(24);
-  const expiresAt = new Date(Date.now() + 20 * 60 * 1000);
+  const hash = sha256Hex(raw);
+  const expiresAtMs = nowMs + HANDOFF_TTL_MS;
   await sql`
     INSERT INTO support_handoff_tokens (user_id, token_hash, expires_at)
-    VALUES (${userId}, ${sha256Hex(raw)}, ${expiresAt.toISOString()})
+    VALUES (${userId}, ${hash}, ${new Date(expiresAtMs).toISOString()})
   `;
+  if (recentHandoffTokens.size > 2000) {
+    recentHandoffTokens.clear();
+  }
+  recentHandoffTokens.set(userId, { raw, hash, expiresAtMs });
+
+  // Opportunistic cleanup: purge expired tokens and cap unconsumed tokens per user
+  void sql`
+    DELETE FROM support_handoff_tokens
+    WHERE expires_at < NOW() - INTERVAL '5 minutes'
+       OR (
+         user_id = ${userId}
+         AND consumed_at IS NULL
+         AND id NOT IN (
+           SELECT id
+           FROM support_handoff_tokens
+           WHERE user_id = ${userId} AND consumed_at IS NULL
+           ORDER BY created_at DESC
+           LIMIT 5
+         )
+       )
+  `.catch(() => {});
   return raw;
 }
 
@@ -233,17 +281,47 @@ export async function requestEmailOtp(email: string): Promise<{ sent: boolean; d
         }),
       });
 
-    let resp = await sendViaResend(configuredFrom);
+    let resp: Response;
+    try {
+      resp = await sendViaResend(configuredFrom);
+    } catch (networkErr) {
+      console.error("[WiHub Resend] Network error:", networkErr);
+      void recordOperationalEvent({
+        category: "auth_otp_resend",
+        severity: "error",
+        code: "resend_network_error",
+        message: networkErr instanceof Error ? networkErr.message : "Network error sending OTP",
+        metadata: { fromDomain: configuredFrom.split("@")[1]?.replace(/>$/, "") ?? "" },
+      });
+      return {
+        sent: false,
+        error: "Não foi possível enviar o e-mail agora. Tente entrar com Google ou tente novamente.",
+      };
+    }
     if (!resp.ok && configuredFrom !== "WiHub <onboarding@resend.dev>") {
       const errText = await resp.text().catch(() => "");
       if (resp.status === 403 || errText.toLowerCase().includes("domain")) {
         console.warn("[WiHub Resend] Configured domain not verified, falling back to onboarding@resend.dev");
+        void recordOperationalEvent({
+          category: "auth_otp_resend",
+          severity: "warn",
+          code: "resend_domain_fallback",
+          message: `HTTP ${resp.status} fallback to onboarding@resend.dev`,
+          metadata: { status: resp.status },
+        });
         resp = await sendViaResend("WiHub <onboarding@resend.dev>");
       }
     }
     if (!resp.ok) {
       const errDetail = await resp.text().catch(() => "");
       console.error("[WiHub Resend] Send failed:", resp.status, errDetail);
+      void recordOperationalEvent({
+        category: "auth_otp_resend",
+        severity: "error",
+        code: `resend_http_${resp.status}`,
+        message: errDetail.slice(0, 300),
+        metadata: { status: resp.status },
+      });
       return {
         sent: false,
         error: "Não foi possível enviar o e-mail agora. Tente entrar com Google ou tente novamente.",

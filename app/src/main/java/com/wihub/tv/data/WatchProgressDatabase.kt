@@ -14,6 +14,7 @@ import com.wihub.tv.catalog.EpisodeItem
 import com.wihub.tv.catalog.MediaItemSummary
 import com.wihub.tv.catalog.ReleaseDateUtils
 import com.wihub.tv.player.PlaybackCreditsPolicy
+import com.wihub.tv.telemetry.TelemetryReporter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -99,6 +100,10 @@ class WatchProgressDatabase(context: Context) :
 
     init {
         runCatching { setWriteAheadLoggingEnabled(true) }
+            .onFailure { err ->
+                safeLogE(TAG, "Falha ao habilitar WAL no watch_progress", err)
+                TelemetryReporter.recordSqliteErrorThrottled("watch_progress", "enable_wal", err)
+            }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -594,6 +599,9 @@ class WatchProgressDatabase(context: Context) :
                     totalMs = c.getLong(1).coerceAtLeast(0L)
                 }
             }
+        }.onFailure { err ->
+            safeLogE(TAG, "Falha em computeMonthlyUsageStats", err)
+            TelemetryReporter.recordSqliteErrorThrottled("watch_progress", "computeMonthlyUsageStats", err)
         }
         return MonthlyUsageStats(
             titlesWatched30d = titles,
@@ -1239,6 +1247,10 @@ class WatchProgressDatabase(context: Context) :
         fun ensureLibraryCacheLoaded(context: Context) {
             if (libraryCacheLoaded) return
             runCatching { getInstance(context).refreshLibraryMemoryCache() }
+                .onFailure { err ->
+                    safeLogE(TAG, "Falha ao carregar cache de biblioteca SQLite", err)
+                    TelemetryReporter.recordSqliteErrorThrottled("watch_progress", "refreshLibraryMemoryCache", err)
+                }
         }
 
         fun ensureLibraryCacheLoadedAsync(context: Context, onLoaded: (() -> Unit)? = null) {
@@ -1259,6 +1271,7 @@ class WatchProgressDatabase(context: Context) :
                 runCatching { getInstance(appCtx).upsert(item) }
                     .onFailure { err ->
                         safeLogE(TAG, "Falha em saveAsync para contentId=${item.contentId}", err)
+                        TelemetryReporter.recordSqliteErrorThrottled("watch_progress", "saveAsync", err)
                     }
             }
         }

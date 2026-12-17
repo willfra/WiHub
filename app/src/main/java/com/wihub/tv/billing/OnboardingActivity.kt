@@ -10,6 +10,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.wihub.tv.R
+import com.wihub.tv.telemetry.TelemetryReporter
 import com.wihub.tv.ui.AcrylicBackdrop
 import com.wihub.tv.ui.RoundedOutline
 import com.wihub.tv.ui.WiHubBaseActivity
@@ -134,6 +135,14 @@ class OnboardingActivity : WiHubBaseActivity() {
      * Defers onboarding ONLY for the current process/boot; pressing HOME never calls this.
      */
     private fun deferForThisSessionAndExit() {
+        TelemetryReporter.recordEvent(
+            "onboarding_deferred",
+            org.json.JSONObject().apply {
+                put("fromStreamingGate", fromStreamingGate)
+                put("step", if (qrContainer.visibility == View.VISIBLE) "qr" else "welcome")
+                put("offlineError", isOfflineErrorState)
+            }
+        )
         BillingManager.deferOnboardingForThisSession()
         finish()
     }

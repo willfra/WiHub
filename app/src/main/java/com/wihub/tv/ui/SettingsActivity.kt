@@ -31,6 +31,7 @@ import com.wihub.tv.data.WeatherRepository
 import com.wihub.tv.data.WiHubConfig
 import com.wihub.tv.data.WiHubConfigStore
 import com.wihub.tv.iptv.IptvRepository
+import com.wihub.tv.telemetry.TelemetryReporter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -85,6 +86,7 @@ class SettingsActivity : WiHubBaseActivity() {
     private lateinit var btnSignOut: TextView
 
     private lateinit var txtSystemInfo: TextView
+    private lateinit var btnToggleDiagnostics: TextView
     private lateinit var btnOpenAndroid: TextView
 
     private var activeTab: Int = TAB_APPEARANCE
@@ -304,8 +306,26 @@ class SettingsActivity : WiHubBaseActivity() {
 
         // System
         txtSystemInfo = findViewById(R.id.txtSettingsSystemInfo)
+        btnToggleDiagnostics = findViewById(R.id.btnSettingsToggleDiagnostics)
         btnOpenAndroid = findViewById(R.id.btnSettingsOpenAndroid)
-        FocusAnimator.attach(btnOpenAndroid, 1.03f)
+        listOf(btnToggleDiagnostics, btnOpenAndroid).forEach { FocusAnimator.attach(it, 1.03f) }
+        btnToggleDiagnostics.setOnClickListener {
+            val next = !currentConfig.diagnosticsEnabled
+            val updated = currentConfig.copy(diagnosticsEnabled = next)
+            currentConfig = updated
+            uiScope.launch {
+                withContext(Dispatchers.IO) {
+                    configStore.save(updated)
+                    TelemetryReporter.setEnabled(next, this@SettingsActivity)
+                }
+                CloudSyncManager.pushDiagnosticsEnabledAsync(this@SettingsActivity, next)
+                refreshSystemPanel()
+                toast(
+                    if (next) "Diagnósticos anônimos ativados"
+                    else "Diagnósticos desativados e arquivos locais apagados"
+                )
+            }
+        }
         btnOpenAndroid.setOnClickListener {
             appRepo.openTvSettings()
         }
@@ -337,7 +357,7 @@ class SettingsActivity : WiHubBaseActivity() {
             TAB_WEATHER -> btnToggleWeather
             TAB_SYNC -> btnSyncNow
             TAB_ACCOUNT_WEB -> btnManageSupport
-            TAB_SYSTEM -> btnOpenAndroid
+            TAB_SYSTEM -> btnToggleDiagnostics
             else -> null
         }
         target?.requestFocus()
@@ -493,6 +513,11 @@ class SettingsActivity : WiHubBaseActivity() {
         val verName = BillingManager.getAppVersionName(this)
         val deviceName = AccountSessionStore(this).getFriendlyDeviceName()
         txtSystemInfo.text = "WiHub TV  •  Versão $verName\nDispositivo: $deviceName\nEscala local: ${UiScalePreferences.getPercent(this)}%"
+        btnToggleDiagnostics.text = if (currentConfig.diagnosticsEnabled) {
+            "Enviar diagnósticos anônimos: Ativado"
+        } else {
+            "Enviar diagnósticos anônimos: Desativado"
+        }
     }
 
     private fun findParentRecycler(view: View): RecyclerView? {

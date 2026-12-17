@@ -36,10 +36,13 @@ import com.wihub.tv.catalog.ReleaseDateUtils
 import com.wihub.tv.catalog.ResolvedStream
 import com.wihub.tv.catalog.ResolvedTrailer
 import com.wihub.tv.catalog.AddonCatalogClient
+import com.wihub.tv.catalog.MissingSourceReason
 import com.wihub.tv.catalog.TheatricalStatus
 import com.wihub.tv.catalog.TrailerRepository
+import com.wihub.tv.data.RemoteRulesHolder
 import com.wihub.tv.data.WatchProgressDatabase
 import com.wihub.tv.data.WiHubConfigStore
+import com.wihub.tv.telemetry.TelemetryReporter
 import com.wihub.tv.player.DeviceCodecCapabilities
 import com.wihub.tv.player.PlayerActivity
 import kotlinx.coroutines.CoroutineScope
@@ -98,10 +101,13 @@ class MediaDetailActivity : WiHubBaseActivity() {
     private lateinit var episodesRecycler: RecyclerView
 
     private lateinit var item: MediaItemSummary
+    private var originSurface: String = ""
     private var allEpisodes: List<EpisodeItem> = emptyList()
     private var selectedEpisode: EpisodeItem? = null
     private var resolvedStreams: List<ResolvedStream> = emptyList()
     private var resolvedStreamsMediaId: String = ""
+    private var lastStreamsResolvedAtMs: Long = 0L
+    private val reportedMissingSourceIds = HashSet<String>()
     private var activeResolvingMediaId: String = ""
     private var selectedStream: ResolvedStream? = null
     private var resolvedTrailer: ResolvedTrailer? = null
@@ -120,6 +126,9 @@ class MediaDetailActivity : WiHubBaseActivity() {
         setContentView(R.layout.activity_media_detail)
 
         configStore = WiHubConfigStore(this)
+        originSurface = intent.getStringExtra(EXTRA_ORIGIN_SURFACE)
+            ?.takeIf { it.isNotBlank() }
+            ?: SessionItem.originSurface
         WatchProgressDatabase.ensureLibraryCacheLoadedAsync(this) {
             if (!isFinishing && !isDestroyed && ::btnDetailFavorite.isInitialized) {
                 refreshLibraryButtons()
@@ -401,6 +410,21 @@ class MediaDetailActivity : WiHubBaseActivity() {
             } else {
                 toggleWatchLaterWithFeedback()
             }
+            return
+        }
+
+        // Avoid redundant 18s double-fetch when streams for this exact target just resolved empty
+        if (streamsResolvedOnce &&
+            resolvedStreamsMediaId == targetId &&
+            resolvedStreams.isEmpty() &&
+            (System.currentTimeMillis() - lastStreamsResolvedAtMs) < 30_000L
+        ) {
+            Toast.makeText(
+                this,
+                "Nenhuma fonte disponível no momento — tentando novamente...",
+                Toast.LENGTH_SHORT
+            ).show()
+            scheduleResolveStreamsFor(targetId)
             return
         }
 
@@ -862,25 +886,49 @@ class MediaDetailActivity : WiHubBaseActivity() {
         } else {
             "Buscando fontes em PT-BR..."
         }
-        val rawStreams = addonClient.fetchStreamsFromAddons(
+        val diag = addonClient.fetchStreamsFromAddonsWithDiagnostics(
             addons = streamAddons,
             type = item.type,
             mediaId = mediaId,
             preferredSourceManifestUrl = item.sourceManifestUrl
         )
         val caps = DeviceCodecCapabilities.inspect(this)
+        val rules = RemoteRulesHolder.get()
         val streams = ResolvedStream.prioritizeStreams(
-            streams = rawStreams,
+            streams = diag.streams,
             failedServerKeys = PlayerActivity.SessionHolder.failedServersSnapshot(),
             supports4k = caps.supports4kVideo,
             supportsDts = caps.supportsDtsAudio,
-            supportsTrueHd = caps.supportsTrueHdAudio
+            supportsTrueHd = caps.supportsTrueHdAudio,
+            demotedStreamHosts = rules.demotedStreamHosts.toSet(),
+            blockedStreamHosts = rules.blockedStreamHosts.toSet()
         )
         resolvedStreams = streams
         resolvedStreamsMediaId = mediaId
+        lastStreamsResolvedAtMs = System.currentTimeMillis()
         selectedStream = streams.firstOrNull()
         streamsResolvedOnce = true
         theatricalStatus = ReleaseDateUtils.detectTheatricalStatus(item, streams)
+
+        // Report missing/unplayable source diagnostics once per mediaId per screen session
+        if (!isCurrentTargetUpcoming() && reportedMissingSourceIds.add(mediaId)) {
+            val missingReason = MissingSourceReason.classify(
+                playableHttpStreams = streams,
+                torrentOnlyCount = diag.torrentOnlyCount,
+                hadTimeout = diag.hadTimeout,
+                theatricalStatus = theatricalStatus
+            )
+            if (missingReason != null) {
+                TelemetryReporter.recordMissingSource(
+                    contentId = mediaId,
+                    title = item.name,
+                    mediaType = item.type,
+                    reason = missingReason.wireValue,
+                    addonsTried = diag.addonsTried,
+                    sourcesCount = diag.rawTotalCount
+                )
+            }
+        }
 
         btnChangeSource.visibility = if (streams.size > 1) View.VISIBLE else View.GONE
         streamsStatus.text = "${streams.size} fonte(s) disponível(is) direto no WiHub · OK para selecionar"
@@ -946,7 +994,8 @@ class MediaDetailActivity : WiHubBaseActivity() {
             currentEpisodeIndex = epIdx,
             streamsPreloaded = true,
             httpHeaders = stream.httpHeaders,
-            sourceManifestUrl = item.sourceManifestUrl
+            sourceManifestUrl = item.sourceManifestUrl,
+            originSurface = originSurface
         )
     }
 
@@ -969,7 +1018,8 @@ class MediaDetailActivity : WiHubBaseActivity() {
             initialStreamIndex = 0,
             seriesEpisodes = if (item.type == "series") allEpisodes else emptyList(),
             currentEpisodeIndex = epIdx,
-            sourceManifestUrl = item.sourceManifestUrl
+            sourceManifestUrl = item.sourceManifestUrl,
+            originSurface = originSurface
         )
     }
 
@@ -1128,12 +1178,22 @@ class MediaDetailActivity : WiHubBaseActivity() {
 
     object SessionItem {
         var item: MediaItemSummary? = null
+        var originSurface: String = ""
     }
 
     companion object {
-        fun launch(context: Context, summary: MediaItemSummary) {
+        private const val EXTRA_ORIGIN_SURFACE = "extra_origin_surface"
+
+        fun launch(context: Context, summary: MediaItemSummary, originSurface: String = "") {
             SessionItem.item = summary
-            context.startActivity(Intent(context, MediaDetailActivity::class.java))
+            SessionItem.originSurface = originSurface
+            context.startActivity(
+                Intent(context, MediaDetailActivity::class.java).apply {
+                    if (originSurface.isNotBlank()) {
+                        putExtra(EXTRA_ORIGIN_SURFACE, originSurface)
+                    }
+                }
+            )
         }
     }
 }

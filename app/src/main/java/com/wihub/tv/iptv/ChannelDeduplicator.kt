@@ -1,5 +1,6 @@
 package com.wihub.tv.iptv
 
+import com.wihub.tv.data.RemoteRulesHolder
 import java.text.Normalizer
 
 /**
@@ -7,7 +8,8 @@ import java.text.Normalizer
  * (Pluto TV, Samsung TV Plus, Free-TV, IPTV-com, IPTV-org, and custom playlists).
  *
  * Keeps ONE clean entry per broadcaster (best EPG + logo + display name) and stores all
- * additional distinct stream URLs inside [LiveChannel.backupUrls] for automatic failover.
+ * additional distinct stream URLs inside [LiveChannel.backupUrls] along with per-URL
+ * [LiveChannel.backupHeaders] for automatic failover.
  */
 object ChannelDeduplicator {
 
@@ -37,9 +39,11 @@ object ChannelDeduplicator {
 
     fun mergeAndDeduplicate(
         channels: List<LiveChannel>,
-        epgChannelIds: Set<String> = emptySet()
+        epgChannelIds: Set<String> = emptySet(),
+        deadHosts: Set<String> = RemoteRulesHolder.get().deadIptvHosts.toSet()
     ): List<LiveChannel> {
         if (channels.isEmpty()) return emptyList()
+        val effectiveDeadHosts = if (deadHosts.isEmpty()) setOf("otteravision.com") else deadHosts
 
         // Group duplicates by normalized name key (or exact non-blank tvgId matching an existing group)
         val groups = ArrayList<MutableList<LiveChannel>>()
@@ -66,7 +70,7 @@ object ChannelDeduplicator {
         }
 
         return groups.map { bucket ->
-            val ranked = bucket.sortedByDescending { scoreChannel(it, epgChannelIds) }
+            val ranked = bucket.sortedByDescending { scoreChannel(it, epgChannelIds, effectiveDeadHosts) }
             val winner = ranked.first()
             val bestTvgId = ranked.firstOrNull { it.tvgId.isNotBlank() && it.tvgId in epgChannelIds }?.tvgId
                 ?: ranked.firstOrNull { it.tvgId.isNotBlank() }?.tvgId
@@ -76,29 +80,38 @@ object ChannelDeduplicator {
             val anyFav = ranked.any { it.isFavorite }
 
             val allUrls = LinkedHashSet<String>()
-            val headersByUrl = HashMap<String, Map<String, String>>()
+            val headersByUrl = LinkedHashMap<String, Map<String, String>>()
             ranked.forEach { c ->
                 val mainUrl = c.streamUrl.trim()
                 if (mainUrl.isNotBlank()) {
                     allUrls.add(mainUrl)
-                    if (c.httpHeaders.isNotEmpty() && !headersByUrl.containsKey(mainUrl)) {
-                        headersByUrl[mainUrl] = c.httpHeaders
+                    val mainHdrs = c.headersForUrl(mainUrl)
+                    if (mainHdrs.isNotEmpty() && !headersByUrl.containsKey(mainUrl)) {
+                        headersByUrl[mainUrl] = mainHdrs
                     }
                 }
                 c.backupUrls.forEach { u ->
                     val clean = u.trim()
                     if (clean.isNotBlank()) {
                         allUrls.add(clean)
-                        if (c.httpHeaders.isNotEmpty() && !headersByUrl.containsKey(clean)) {
-                            headersByUrl[clean] = c.httpHeaders
+                        val bHdrs = c.backupHeaders[clean] ?: c.httpHeaders
+                        if (bHdrs.isNotEmpty() && !headersByUrl.containsKey(clean)) {
+                            headersByUrl[clean] = bHdrs
                         }
                     }
                 }
             }
-            val orderedUrls = allUrls.sortedBy { if (isKnownDeadStreamHost(it)) 1 else 0 }
+            val orderedUrls = allUrls.sortedBy { if (isKnownDeadStreamHost(it, effectiveDeadHosts)) 1 else 0 }
             val primaryUrl = orderedUrls.firstOrNull() ?: winner.streamUrl
             val backups = orderedUrls.drop(1)
-            val primaryHeaders = headersByUrl[primaryUrl] ?: winner.httpHeaders
+            val primaryHeaders = headersByUrl[primaryUrl] ?: emptyMap()
+            val preservedBackupHeaders = LinkedHashMap<String, Map<String, String>>()
+            orderedUrls.forEach { u ->
+                val hdrs = headersByUrl[u]
+                if (!hdrs.isNullOrEmpty()) {
+                    preservedBackupHeaders[u] = hdrs
+                }
+            }
 
             winner.copy(
                 name = cleanDisplayName(winner.name),
@@ -107,16 +120,25 @@ object ChannelDeduplicator {
                 streamUrl = primaryUrl,
                 backupUrls = backups,
                 isFavorite = anyFav,
-                httpHeaders = primaryHeaders
+                httpHeaders = primaryHeaders,
+                backupHeaders = preservedBackupHeaders
             )
         }
     }
 
-    fun isKnownDeadStreamHost(url: String): Boolean {
-        return url.contains("otteravision.com", ignoreCase = true)
+    fun isKnownDeadStreamHost(
+        url: String,
+        deadHosts: Set<String> = RemoteRulesHolder.get().deadIptvHosts.toSet()
+    ): Boolean {
+        val effective = if (deadHosts.isEmpty()) setOf("otteravision.com") else deadHosts
+        val low = url.lowercase()
+        return effective.any { host ->
+            val clean = host.trim().lowercase()
+            clean.isNotEmpty() && low.contains(clean)
+        }
     }
 
-    private fun scoreChannel(ch: LiveChannel, epgIds: Set<String>): Int {
+    private fun scoreChannel(ch: LiveChannel, epgIds: Set<String>, deadHosts: Set<String>): Int {
         var score = 0
         if (ch.tvgId.isNotBlank() && ch.tvgId in epgIds) score += 100
         if (ch.logoUrl.startsWith("http", ignoreCase = true)) score += 40
@@ -132,7 +154,7 @@ object ChannelDeduplicator {
             pl.contains("iptv-org") -> 10
             else -> 20 // user custom playlist
         }
-        if (isKnownDeadStreamHost(ch.streamUrl)) {
+        if (isKnownDeadStreamHost(ch.streamUrl, deadHosts)) {
             score -= 50
         }
         return score

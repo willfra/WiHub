@@ -4,12 +4,18 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
+import com.wihub.tv.telemetry.TelemetryReporter
 import org.json.JSONObject
 
-class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationContext, "wihub_iptv.db", null, 3) {
+class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationContext, "wihub_iptv.db", null, 4) {
 
     init {
         runCatching { setWriteAheadLoggingEnabled(true) }
+            .onFailure { err ->
+                runCatching { Log.w(TAG, "WAL enable failed: ${err.message}") }
+                TelemetryReporter.recordSqliteErrorThrottled("iptv", "enable_wal", err)
+            }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -26,7 +32,9 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
                 is_favorite INTEGER NOT NULL DEFAULT 0,
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 backup_urls TEXT NOT NULL DEFAULT '',
-                http_headers TEXT NOT NULL DEFAULT ''
+                http_headers TEXT NOT NULL DEFAULT '',
+                backup_headers TEXT NOT NULL DEFAULT '',
+                source_playlist_url TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -60,11 +68,31 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
         if (oldVersion < 2) {
             runCatching {
                 db.execSQL("ALTER TABLE channels ADD COLUMN backup_urls TEXT NOT NULL DEFAULT ''")
+            }.onFailure { err ->
+                runCatching { Log.w(TAG, "Upgrade v2 failed: ${err.message}") }
+                TelemetryReporter.recordSqliteErrorThrottled("iptv", "upgrade_v2", err)
             }
         }
         if (oldVersion < 3) {
             runCatching {
                 db.execSQL("ALTER TABLE channels ADD COLUMN http_headers TEXT NOT NULL DEFAULT ''")
+            }.onFailure { err ->
+                runCatching { Log.w(TAG, "Upgrade v3 failed: ${err.message}") }
+                TelemetryReporter.recordSqliteErrorThrottled("iptv", "upgrade_v3", err)
+            }
+        }
+        if (oldVersion < 4) {
+            runCatching {
+                db.execSQL("ALTER TABLE channels ADD COLUMN backup_headers TEXT NOT NULL DEFAULT ''")
+            }.onFailure { err ->
+                runCatching { Log.w(TAG, "Upgrade v4 backup_headers failed: ${err.message}") }
+                TelemetryReporter.recordSqliteErrorThrottled("iptv", "upgrade_v4_backup_headers", err)
+            }
+            runCatching {
+                db.execSQL("ALTER TABLE channels ADD COLUMN source_playlist_url TEXT NOT NULL DEFAULT ''")
+            }.onFailure { err ->
+                runCatching { Log.w(TAG, "Upgrade v4 source_playlist_url failed: ${err.message}") }
+                TelemetryReporter.recordSqliteErrorThrottled("iptv", "upgrade_v4_source_playlist", err)
             }
         }
     }
@@ -90,7 +118,7 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
         try {
             db.delete("channels", null, null)
             val stmt = db.compileStatement(
-                "INSERT OR REPLACE INTO channels (id, playlist_name, tvg_id, name, group_title, logo_url, stream_url, is_favorite, sort_order, backup_urls, http_headers) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "INSERT OR REPLACE INTO channels (id, playlist_name, tvg_id, name, group_title, logo_url, stream_url, is_favorite, sort_order, backup_urls, http_headers, backup_headers, source_playlist_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             )
             channels.forEachIndexed { idx, ch ->
                 val isFav = if (ch.isFavorite || ch.allStreamUrls().any { it in existingFavs }) 1L else 0L
@@ -106,6 +134,8 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
                 stmt.bindLong(9, idx.toLong())
                 stmt.bindString(10, ch.backupUrls.joinToString("\n"))
                 stmt.bindString(11, encodeHeaders(ch.httpHeaders))
+                stmt.bindString(12, encodeBackupHeaders(ch.backupHeaders))
+                stmt.bindString(13, ch.sourcePlaylistUrl)
                 stmt.executeInsert()
             }
             setMetaInternal(db, "last_channels_sync", System.currentTimeMillis().toString())
@@ -197,7 +227,7 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
         val pattern = "%$escaped%"
         val safeLimit = limit.coerceIn(1, 200)
         val sql = """
-            SELECT c.id, c.playlist_name, c.tvg_id, c.name, c.group_title, c.logo_url, c.stream_url, c.is_favorite, c.backup_urls, c.http_headers
+            SELECT c.id, c.playlist_name, c.tvg_id, c.name, c.group_title, c.logo_url, c.stream_url, c.is_favorite, c.backup_urls, c.http_headers, c.backup_headers, c.source_playlist_url
             FROM channels c
             WHERE c.name LIKE ? ESCAPE '\' COLLATE NOCASE
                OR c.group_title LIKE ? ESCAPE '\' COLLATE NOCASE
@@ -230,7 +260,9 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
                         streamUrl = c.getString(6),
                         isFavorite = c.getInt(7) == 1,
                         backupUrls = backups,
-                        httpHeaders = decodeHeaders(c.getString(9))
+                        httpHeaders = decodeHeaders(c.getString(9)),
+                        backupHeaders = decodeBackupHeaders(c.getString(10)),
+                        sourcePlaylistUrl = c.getString(11).orEmpty()
                     )
                 )
             }
@@ -249,7 +281,7 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
         }
         val whereClause = if (where.isEmpty()) "" else "WHERE " + where.joinToString(" AND ")
         val limitClause = if (limit != null && limit > 0) " LIMIT $limit" else ""
-        val sql = "SELECT id, playlist_name, tvg_id, name, group_title, logo_url, stream_url, is_favorite, backup_urls, http_headers " +
+        val sql = "SELECT id, playlist_name, tvg_id, name, group_title, logo_url, stream_url, is_favorite, backup_urls, http_headers, backup_headers, source_playlist_url " +
             "FROM channels $whereClause ORDER BY is_favorite DESC, sort_order ASC$limitClause"
 
         readableDatabase.rawQuery(sql, args.toTypedArray()).use { c ->
@@ -267,7 +299,9 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
                         streamUrl = c.getString(6),
                         isFavorite = c.getInt(7) == 1,
                         backupUrls = backups,
-                        httpHeaders = decodeHeaders(c.getString(9))
+                        httpHeaders = decodeHeaders(c.getString(9)),
+                        backupHeaders = decodeBackupHeaders(c.getString(10)),
+                        sourcePlaylistUrl = c.getString(11).orEmpty()
                     )
                 )
             }
@@ -277,7 +311,12 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
 
     private fun encodeHeaders(headers: Map<String, String>): String {
         if (headers.isEmpty()) return ""
-        return runCatching { JSONObject(headers).toString() }.getOrDefault("")
+        return runCatching { JSONObject(headers).toString() }
+            .onFailure { err ->
+                runCatching { Log.w(TAG, "encodeHeaders failed: ${err.message}") }
+                TelemetryReporter.recordSqliteErrorThrottled("iptv", "encode_headers", err)
+            }
+            .getOrDefault("")
     }
 
     private fun decodeHeaders(raw: String?): Map<String, String> {
@@ -292,8 +331,17 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
                 if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
             }
             if (map.isEmpty()) emptyMap() else map
+        }.onFailure { err ->
+            runCatching { Log.w(TAG, "decodeHeaders failed: ${err.message}") }
+            TelemetryReporter.recordSqliteErrorThrottled("iptv", "decode_headers", err)
         }.getOrDefault(emptyMap())
     }
+
+    private fun encodeBackupHeaders(map: Map<String, Map<String, String>>): String =
+        encodeBackupHeadersJson(map)
+
+    private fun decodeBackupHeaders(raw: String?): Map<String, Map<String, String>> =
+        decodeBackupHeadersJson(raw)
 
     fun getCurrentProgramsMap(nowMs: Long = System.currentTimeMillis()): Map<String, EpgProgram> {
         val map = HashMap<String, EpgProgram>()
@@ -342,6 +390,8 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
     }
 
     companion object {
+        private const val TAG = "WiHubIptvDb"
+
         @Volatile
         private var instance: IptvDatabase? = null
 
@@ -350,6 +400,47 @@ class IptvDatabase(context: Context) : SQLiteOpenHelper(context.applicationConte
             return synchronized(this) {
                 instance ?: IptvDatabase(context.applicationContext).also { instance = it }
             }
+        }
+
+        fun encodeBackupHeadersJson(map: Map<String, Map<String, String>>): String {
+            if (map.isEmpty()) return ""
+            return runCatching {
+                val root = JSONObject()
+                map.forEach { (url, hdrs) ->
+                    if (url.isNotBlank() && hdrs.isNotEmpty()) {
+                        root.put(url, JSONObject(hdrs))
+                    }
+                }
+                if (root.length() == 0) "" else root.toString()
+            }.onFailure { err ->
+                runCatching { Log.w(TAG, "encodeBackupHeaders failed: ${err.message}") }
+                TelemetryReporter.recordSqliteErrorThrottled("iptv", "encode_backup_headers", err)
+            }.getOrDefault("")
+        }
+
+        fun decodeBackupHeadersJson(raw: String?): Map<String, Map<String, String>> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return runCatching {
+                val root = JSONObject(raw)
+                val result = LinkedHashMap<String, Map<String, String>>()
+                val urls = root.keys()
+                while (urls.hasNext()) {
+                    val u = urls.next().trim()
+                    val inner = root.optJSONObject(u) ?: continue
+                    val hdrMap = LinkedHashMap<String, String>()
+                    val hKeys = inner.keys()
+                    while (hKeys.hasNext()) {
+                        val hk = hKeys.next().trim()
+                        val hv = inner.optString(hk, "").trim()
+                        if (hk.isNotEmpty() && hv.isNotEmpty()) hdrMap[hk] = hv
+                    }
+                    if (u.isNotEmpty() && hdrMap.isNotEmpty()) result[u] = hdrMap
+                }
+                if (result.isEmpty()) emptyMap() else result
+            }.onFailure { err ->
+                runCatching { Log.w(TAG, "decodeBackupHeaders failed: ${err.message}") }
+                TelemetryReporter.recordSqliteErrorThrottled("iptv", "decode_backup_headers", err)
+            }.getOrDefault(emptyMap())
         }
     }
 }

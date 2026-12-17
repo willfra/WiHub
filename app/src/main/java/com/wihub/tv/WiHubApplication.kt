@@ -10,7 +10,11 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.wihub.tv.billing.BillingManager
 import com.wihub.tv.catalog.CatalogCacheManager
+import com.wihub.tv.data.RemoteRulesHolder
 import com.wihub.tv.network.NetworkModule
+import com.wihub.tv.telemetry.CrashAndExitMonitor
+import com.wihub.tv.telemetry.PosterFailureAggregator
+import com.wihub.tv.telemetry.TelemetryReporter
 import com.wihub.tv.ui.AcrylicBackdrop
 import java.io.File
 
@@ -23,7 +27,10 @@ class WiHubApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         NetworkModule.init(this)
+        RemoteRulesHolder.loadFromStore(this)
         BillingManager.init(this)
+        TelemetryReporter.init(this)
+        CrashAndExitMonitor.init(this)
     }
 
     override fun newImageLoader(): ImageLoader {
@@ -63,11 +70,14 @@ class WiHubApplication : Application(), ImageLoaderFactory {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        CrashAndExitMonitor.recordTrimMemory(level)
         // Do NOT clear Coil memory cache or translation cache during foreground RUNNING_LOW / RUNNING_CRITICAL,
         // which fire routinely on 1 GB TVs and cause visible poster flashing & EN->PT reloads.
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            PosterFailureAggregator.shared.flushIfPending()
             trimAllCaches()
         } else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            PosterFailureAggregator.shared.flushIfPending()
             runCatching { Coil.imageLoader(this).memoryCache?.clear() }
             AcrylicBackdrop.trimWindowBlur()
         }
@@ -75,6 +85,7 @@ class WiHubApplication : Application(), ImageLoaderFactory {
 
     override fun onLowMemory() {
         super.onLowMemory()
+        CrashAndExitMonitor.recordLowMemory()
         trimAllCaches()
     }
 

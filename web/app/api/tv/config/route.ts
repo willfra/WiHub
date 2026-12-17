@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticateTvDevice } from "@/lib/tvAuth";
+import { ensureAuditAndTelemetrySchema, getSql } from "@/lib/db";
 import {
   getUserTvPreferences,
   hasAnyPreferenceField,
@@ -11,6 +12,7 @@ import {
   getDeviceWallpaperMeta,
   setDeviceBuiltInWallpaper,
 } from "@/lib/deviceWallpapers";
+import { getRemoteRules } from "@/lib/remoteRules";
 
 export async function GET(req: Request) {
   try {
@@ -18,15 +20,17 @@ export async function GET(req: Request) {
     if (!auth.ok) return auth.response;
 
     const { userId, deviceId } = auth.device;
-    const [saved, deviceWallpaper] = await Promise.all([
+    const [saved, deviceWallpaper, remoteRules] = await Promise.all([
       getUserTvPreferences(userId),
       getDeviceWallpaperMeta(deviceId),
+      getRemoteRules().catch(() => null),
     ]);
 
     return NextResponse.json({
       config: saved?.config ?? null,
       updatedAt: saved?.updatedAt ?? null,
       deviceWallpaper,
+      remoteRules,
     });
   } catch (err) {
     console.error("[tv/config GET]", err);
@@ -43,7 +47,18 @@ export async function PUT(req: Request) {
     const body = (await req.json()) as {
       accountPreferences?: Record<string, unknown> | null;
       deviceWallpaper?: { mode?: string; wallpaperId?: string } | null;
+      diagnosticsEnabled?: boolean;
     };
+
+    if (typeof body.diagnosticsEnabled === "boolean") {
+      const sql = getSql();
+      await ensureAuditAndTelemetrySchema(sql);
+      await sql`
+        UPDATE devices
+        SET diagnostics_enabled = ${body.diagnosticsEnabled}
+        WHERE id = ${deviceId}
+      `;
+    }
 
     let saved = await getUserTvPreferences(userId);
     if (body.accountPreferences && hasAnyPreferenceField(body.accountPreferences)) {

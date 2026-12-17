@@ -152,24 +152,48 @@ data class ResolvedStream(
         }
 
         /**
-         * Identifies the upstream mirror/host name inside FenixFlix/add-on titles
-         * (e.g. "crown", "zeus", "farah", "hollymovies", "badger", "fenixhub") so mirrors that
-         * returned hard errors (401/403/404/HTML) in this session can be deprioritized automatically.
+         * Identifies the upstream mirror/host key from FenixFlix/add-on titles
+         * (e.g. "crown", "zeus", "farah", "hollymovies", "badger", "fenixhub") OR falls back
+         * to the real normalized hostname of [directHttpUrl] so ANY new mirror can be
+         * tracked, demoted locally or mitigated via remoteRules.
          */
-        fun extractServerKey(label: String): String {
+        fun extractServerKey(label: String, directHttpUrl: String? = null): String {
             val low = label.lowercase()
             val known = listOf(
                 "crown", "zeus", "farah", "badger", "hypex", "hollymovies", "fenixhub",
                 "viper", "aurora", "atlas", "titan", "phoenix"
             )
-            return known.firstOrNull { low.contains(it) } ?: ""
+            val fromLabel = known.firstOrNull { low.contains(it) }
+            if (fromLabel != null) return fromLabel
+            return extractHostname(directHttpUrl)
+        }
+
+        fun extractHostname(url: String?): String {
+            val trimmed = url?.trim().orEmpty()
+            if (trimmed.isEmpty()) return ""
+            return runCatching {
+                java.net.URI(trimmed).host?.lowercase()?.trim()?.removePrefix("[")?.removeSuffix("]").orEmpty()
+            }.getOrDefault("")
+        }
+
+        private fun matchesHostRule(
+            stream: ResolvedStream,
+            rules: Set<String>
+        ): Boolean {
+            if (rules.isEmpty()) return false
+            val srvKey = extractServerKey(stream.title, stream.directHttpUrl)
+            if (srvKey.isNotEmpty() && srvKey in rules) return true
+            val host = extractHostname(stream.directHttpUrl)
+            if (host.isEmpty()) return false
+            if (host in rules) return true
+            return rules.any { rule -> rule.contains('.') && host.endsWith(".$rule") }
         }
 
         /**
-         * Orders playable HTTP streams keeping non-CAM streams first, demoting mirrors that failed
-         * in this session ([failedServerKeys]), and demoting streams whose video/audio codecs
-         * exceed device capabilities ([supports4k], [supportsDts], [supportsTrueHd]) below compatible
-         * 1080p/720p streams while keeping them available as fallback and manual choice.
+         * Orders playable HTTP streams keeping non-CAM streams first, filtering [blockedStreamHosts],
+         * demoting mirrors that failed in this session ([failedServerKeys]) or were remotely demoted
+         * ([demotedStreamHosts]), and demoting streams whose video/audio codecs exceed device capabilities
+         * ([supports4k], [supportsDts], [supportsTrueHd]) below compatible 1080p/720p streams.
          */
         fun prioritizeStreams(
             streams: List<ResolvedStream>,
@@ -179,9 +203,16 @@ data class ResolvedStream(
             failedServerKeys: Set<String> = emptySet(),
             supports4k: Boolean = true,
             supportsDts: Boolean = true,
-            supportsTrueHd: Boolean = true
+            supportsTrueHd: Boolean = true,
+            demotedStreamHosts: Set<String> = emptySet(),
+            blockedStreamHosts: Set<String> = emptySet()
         ): List<ResolvedStream> {
-            val direct = streams.filter { it.isDirectHttp }
+            val direct = streams.filter { s ->
+                s.isDirectHttp && (
+                    (!preferredUrl.isNullOrBlank() && s.directHttpUrl == preferredUrl) ||
+                        !matchesHostRule(s, blockedStreamHosts)
+                    )
+            }
             val unique = LinkedHashMap<String, ResolvedStream>()
             direct.forEach { s ->
                 val key = s.directHttpUrl ?: return@forEach
@@ -194,15 +225,21 @@ data class ResolvedStream(
             val hintClean = preferredTitleHint?.trim().orEmpty()
             val hintProfile = if (hintClean.isNotBlank()) detectAudioProfile(hintClean) else StreamAudioProfile.UNKNOWN
             val hintTokens = if (hintClean.isNotBlank()) extractServerTokens(hintClean) else emptySet()
+            val combinedDemoted = if (demotedStreamHosts.isEmpty()) {
+                failedServerKeys
+            } else {
+                failedServerKeys + demotedStreamHosts
+            }
 
             return list.sortedWith(
                 compareBy<ResolvedStream> { s ->
-                    // Explicit user selection always stays #1; otherwise push known-broken session mirrors last
+                    // Explicit user selection always stays #1; otherwise push broken/demoted mirrors last
                     if (!preferredUrl.isNullOrBlank() && s.directHttpUrl == preferredUrl) {
                         0
+                    } else if (matchesHostRule(s, combinedDemoted)) {
+                        2
                     } else {
-                        val srv = extractServerKey(s.title)
-                        if (srv.isNotEmpty() && srv in failedServerKeys) 2 else 1
+                        1
                     }
                 }.thenBy { s ->
                     val incompatible = (s.is4k && !supports4k) ||
@@ -227,6 +264,43 @@ data class ResolvedStream(
                     }
                 }
             )
+        }
+    }
+}
+
+enum class MissingSourceReason(val wireValue: String) {
+    ZERO_SOURCES("zero_sources"),
+    TORRENT_ONLY("torrent_only"),
+    CAM_ONLY("cam_only"),
+    NO_DIGITAL_YET("no_digital_yet"),
+    ADDON_TIMEOUT("addon_timeout"),
+    ALL_SOURCES_FAILED("all_sources_failed");
+
+    companion object {
+        /**
+         * Pure classifier distinguishing the 6 root causes of missing/unplayable streams.
+         */
+        fun classify(
+            playableHttpStreams: List<ResolvedStream>,
+            torrentOnlyCount: Int,
+            hadTimeout: Boolean,
+            theatricalStatus: TheatricalStatus,
+            allSourcesFailedInPlayer: Boolean = false
+        ): MissingSourceReason? {
+            if (allSourcesFailedInPlayer) return ALL_SOURCES_FAILED
+            if (playableHttpStreams.isNotEmpty()) {
+                return if (theatricalStatus == TheatricalStatus.CAM_ONLY || playableHttpStreams.all { it.isCam }) {
+                    CAM_ONLY
+                } else {
+                    null
+                }
+            }
+            return when {
+                theatricalStatus == TheatricalStatus.NO_DIGITAL_YET -> NO_DIGITAL_YET
+                torrentOnlyCount > 0 -> TORRENT_ONLY
+                hadTimeout -> ADDON_TIMEOUT
+                else -> ZERO_SOURCES
+            }
         }
     }
 }

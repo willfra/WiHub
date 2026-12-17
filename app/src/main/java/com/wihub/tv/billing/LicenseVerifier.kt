@@ -18,6 +18,37 @@ object LicenseVerifier {
     const val DAY_MS = 24L * 60L * 60L * 1000L
     const val GRACE_DAYS = 7
     const val EXPIRY_REMINDER_DAYS = 3
+    const val CLOCK_ROLLBACK_THRESHOLD_MS = 5L * 60L * 1000L // 5 min tolerance for NTP drift
+
+    data class ClockRollbackDetection(
+        val rollbackDeltaMs: Long,
+        val referenceSource: String
+    ) {
+        val rollbackMinutes: Int
+            get() = (rollbackDeltaMs / 60_000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    /**
+     * Pure JVM-testable clock-rollback detector.
+     * Returns a [ClockRollbackDetection] whenever local wall-clock [nowMs] is behind the highest
+     * known server timestamp (`max(lastVerifiedServerTimeMs, issuedAtMs)`) by more than [thresholdMs].
+     */
+    fun detectClockRollback(
+        nowMs: Long,
+        lastVerifiedServerTimeMs: Long,
+        issuedAtMs: Long,
+        thresholdMs: Long = CLOCK_ROLLBACK_THRESHOLD_MS
+    ): ClockRollbackDetection? {
+        val refTime = maxOf(lastVerifiedServerTimeMs, issuedAtMs)
+        if (refTime <= 0L) return null
+        val delta = refTime - nowMs
+        if (delta <= thresholdMs) return null
+        val source = if (lastVerifiedServerTimeMs >= issuedAtMs) "server_time" else "issued_at"
+        return ClockRollbackDetection(
+            rollbackDeltaMs = delta,
+            referenceSource = source
+        )
+    }
 
     /**
      * Verifies the ECDSA P-256 DER signature of `<base64url(json)>.<base64url(derSig)>`
